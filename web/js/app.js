@@ -57,7 +57,10 @@ const newAliasName = document.querySelector("#new-alias-name");
 const associationGroup = document.querySelector("#association-group");
 const associationSubmit = document.querySelector("#association-submit");
 const resultsList = document.querySelector("#results-list");
-const resultsGroupFilter = document.querySelector("#results-group-filter");
+const groupsNav = document.querySelector("#groups-nav");
+const sidebarAddGroupButton = document.querySelector("#sidebar-add-group");
+const groupsPageTitle = document.querySelector("#groups-page-title");
+const renameSelectedGroupButton = document.querySelector("#rename-selected-group");
 const resultsSearch = document.querySelector("#results-search");
 const viewModeButtons = [...document.querySelectorAll("[data-view-mode]")];
 const addButton = document.querySelector("#add-button");
@@ -79,6 +82,7 @@ let editingAliasId = null;
 let selectedAliasForIdentifier = null;
 let selectedIdentifierForAlias = null;
 let currentViewMode = "alias";
+let selectedGroupId = "";
 let selectedResult = null;
 let groups = [];
 let aliases = [];
@@ -141,7 +145,7 @@ async function refreshWorkspace() {
       auditReadError = "Не вдалося завантажити історію. Перевірте доступ до журналу auditEvents у правилах Firestore.";
       console.error("Не вдалося завантажити історію змін", error);
     }
-    renderGroupFilterOptions();
+    renderGroupNavigation();
     updateResults();
     renderHistoryEvents();
     setWorkspaceStatus(auditReadError, auditReadError ? "error" : "");
@@ -158,20 +162,72 @@ function timestampMillis(value) {
   return value instanceof Date ? value.getTime() : 0;
 }
 
-function renderGroupFilterOptions() {
-  const selectedId = resultsGroupFilter.value;
-  resultsGroupFilter.replaceChildren();
-  const allGroupsOption = document.createElement("option");
-  allGroupsOption.value = "";
-  allGroupsOption.textContent = "Усі підрозділи";
-  resultsGroupFilter.append(allGroupsOption);
-  for (const group of [...groups].sort((left, right) => left.name.localeCompare(right.name))) {
-    const option = document.createElement("option");
-    option.value = group.id;
-    option.textContent = group.name;
-    resultsGroupFilter.append(option);
+function sortedGroups() {
+  return [...groups].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+function renderGroupNavigation() {
+  if (selectedGroupId && !groups.some((group) => group.id === selectedGroupId)) selectedGroupId = "";
+  const groupsPageActive = !groupsPage.hidden;
+  const aliasCounts = new Map();
+  for (const alias of aliases) aliasCounts.set(alias.groupId, (aliasCounts.get(alias.groupId) ?? 0) + 1);
+  const knownGroupIds = new Set(groups.map((group) => group.id));
+  const totalAliases = aliases.filter((alias) => knownGroupIds.has(alias.groupId)).length;
+
+  groupsNav.replaceChildren(
+    makeGroupNavItem("", "Усі підрозділи", totalAliases, groupsPageActive),
+    ...sortedGroups().map((group) =>
+      makeGroupNavItem(group.id, group.name, aliasCounts.get(group.id) ?? 0, groupsPageActive))
+  );
+}
+
+function makeGroupNavItem(groupId, name, aliasCount, groupsPageActive) {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `nav-link group-nav-link${groupId ? "" : " all-groups-link"}`;
+  button.dataset.groupId = groupId;
+  const active = groupsPageActive && selectedGroupId === groupId;
+  button.classList.toggle("active", active);
+  if (active) button.setAttribute("aria-current", "page");
+  const label = document.createElement("span");
+  label.className = "group-nav-name";
+  label.textContent = name;
+  button.title = name;
+  const count = document.createElement("span");
+  count.className = "group-nav-count";
+  count.textContent = String(aliasCount);
+  count.setAttribute("aria-label", `${aliasCount} псевдонімів`);
+  button.append(label, count);
+  item.append(button);
+  return item;
+}
+
+function selectGroup(groupId) {
+  if (selectedGroupId !== groupId) selectedResult = null;
+  selectedGroupId = groupId;
+  showPage("groups-page");
+}
+
+function updateGroupHeading() {
+  const group = groups.find((item) => item.id === selectedGroupId);
+  groupsPageTitle.textContent = group?.name ?? "Усі підрозділи";
+  renameSelectedGroupButton.hidden = !group;
+  if (group) {
+    const label = `Перейменувати підрозділ ${group.name}`;
+    renameSelectedGroupButton.title = label;
+    renameSelectedGroupButton.setAttribute("aria-label", label);
   }
-  resultsGroupFilter.value = groups.some((group) => group.id === selectedId) ? selectedId : "";
+}
+
+function emptyResultsMessage() {
+  if (resultsSearch.value.trim()) return "За запитом нічого не знайдено.";
+  if (selectedGroupId) {
+    return currentViewMode === "identifier"
+      ? "У цьому підрозділі ще немає пов’язаних ID."
+      : "У цьому підрозділі ще немає псевдонімів.";
+  }
+  return "Даних поки немає.";
 }
 
 function updateResults() {
@@ -180,14 +236,15 @@ function updateResults() {
     aliases,
     identifiers,
     links: aliasIdentifierLinks,
-    groupId: resultsGroupFilter.value,
+    groupId: selectedGroupId,
     query: resultsSearch.value
   };
   const results = currentViewMode === "identifier"
     ? buildIdentifierViewResults(options)
     : buildAliasViewResults(options);
   if (!selectionExists(results, currentViewMode, selectedResult)) selectedResult = null;
-  renderResults(results, currentViewMode, resultsSearch.value, selectedResult, auditEvents, aliasIdentifierLinks, identifiers);
+  updateGroupHeading();
+  renderResults(results, currentViewMode, resultsSearch.value, selectedResult, auditEvents, aliasIdentifierLinks, identifiers, emptyResultsMessage());
   updateAddButton();
 }
 
@@ -210,7 +267,15 @@ function updateAddButton() {
     : "Додати псевдонім або підрозділ";
 }
 
-resultsGroupFilter.addEventListener("change", updateResults);
+groupsNav.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-group-id]");
+  if (button) selectGroup(button.dataset.groupId);
+});
+sidebarAddGroupButton.addEventListener("click", () => openGroupDialog());
+renameSelectedGroupButton.addEventListener("click", () => {
+  const group = groups.find((item) => item.id === selectedGroupId);
+  if (group) openGroupDialog(group);
+});
 resultsSearch.addEventListener("input", updateResults);
 
 for (const button of viewModeButtons) {
@@ -349,7 +414,7 @@ function openGroupDialog(group = null) {
 
 function populateGroupSelect(select, selectedId = "") {
   select.replaceChildren();
-  for (const group of [...groups].sort((left, right) => left.name.localeCompare(right.name))) {
+  for (const group of sortedGroups()) {
     const option = document.createElement("option");
     option.value = group.id;
     option.textContent = group.name;
@@ -366,7 +431,7 @@ function openAliasDialog(alias = null, focusGroup = false) {
   editingAliasId = alias?.id ?? null;
   aliasDialogTitle.textContent = alias ? (focusGroup ? "Перемістити псевдонім" : "Редагувати псевдонім") : "Новий псевдонім";
   aliasForm.elements.name.value = alias?.name ?? "";
-  populateGroupSelect(aliasForm.elements.groupId, alias?.groupId ?? resultsGroupFilter.value);
+  populateGroupSelect(aliasForm.elements.groupId, alias?.groupId ?? selectedGroupId);
   aliasSubmit.textContent = alias ? "Зберегти" : "Створити";
   if (!aliasDialog.open) aliasDialog.showModal();
   (focusGroup ? aliasForm.elements.groupId : aliasForm.elements.name).focus();
@@ -424,7 +489,7 @@ function openAssociationDialog(identifierId) {
   createOption.textContent = "Створити псевдонім…";
   aliasChoice.append(createOption);
   if (aliasChoice.options.length === 1) aliasChoice.value = "__new__";
-  populateGroupSelect(associationGroup, resultsGroupFilter.value);
+  populateGroupSelect(associationGroup, selectedGroupId);
   updateAssociationDialogFields();
   if (!associationDialog.open) associationDialog.showModal();
   (aliasChoice.value === "__new__" ? newAliasName : aliasChoice).focus();
@@ -446,10 +511,12 @@ groupForm.addEventListener("submit", async (event) => {
   groupSubmit.disabled = true;
   const wasEditing = Boolean(editingGroupId);
   try {
+    let createdGroupId = null;
     if (wasEditing) await updateGroup(editingGroupId, groupForm.elements.name.value);
-    else await createGroup(groupForm.elements.name.value);
+    else createdGroupId = (await createGroup(groupForm.elements.name.value)).id;
     groupDialog.close();
     const loaded = await refreshWorkspace();
+    if (loaded && createdGroupId) selectGroup(createdGroupId);
     setWorkspaceStatus(loaded ? (wasEditing ? "Підрозділ перейменовано." : "Підрозділ створено.") : "Підрозділ збережено, але список не вдалося оновити.", loaded ? "success" : "error");
   } catch (error) {
     console.error("Не вдалося зберегти підрозділ", error);
@@ -596,6 +663,7 @@ function formatDateTime(value) {
 function showPage(pageId) {
   groupsPage.hidden = pageId !== "groups-page";
   historyPage.hidden = pageId !== "history-page";
+  renderGroupNavigation();
   for (const button of document.querySelectorAll("[data-page-target]")) {
     const active = button.dataset.pageTarget === pageId;
     button.classList.toggle("active", active);

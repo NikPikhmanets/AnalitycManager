@@ -63,7 +63,7 @@ function emptyRow(message) {
   return row;
 }
 
-export function renderResults(results, mode, query, selected = null, auditEvents = [], links = [], identifiers = []) {
+export function renderResults(results, mode, query, selected = null, auditEvents = [], links = [], identifiers = [], emptyMessage = "") {
   const list = document.querySelector("#results-list");
   const title = document.querySelector("#results-title");
   const summary = document.querySelector("#results-summary");
@@ -72,7 +72,7 @@ export function renderResults(results, mode, query, selected = null, auditEvents
 
   if (!results.length) {
     summary.textContent = "";
-    list.append(emptyRow(query.trim() ? "За запитом нічого не знайдено." : "Даних поки немає."));
+    list.append(emptyRow(emptyMessage || (query.trim() ? "За запитом нічого не знайдено." : "Даних поки немає.")));
     return;
   }
 
