@@ -15,6 +15,9 @@ desktop.ini
 .env.*
 !.env.example
 
+# Firebase web API key (copy web/js/firebase-api-key.example.mjs)
+web/js/firebase-api-key.mjs
+
 # Dependencies and build output
 node_modules/
 .npm-cache/

@@ -38,6 +38,8 @@ AnalitycManager/
         ├── auth.js
         ├── auth-errors.mjs
         ├── data.js
+        ├── firebase-api-key.example.mjs
+        ├── firebase-api-key.mjs   (git-ignored, created locally)
         ├── firebase-config.mjs
         ├── firebase.js
         ├── search.mjs
@@ -60,7 +62,7 @@ Groups, aliases, and global identifiers cannot be deleted. A user can remove an 
 
 ## Firebase Setup
 
-Confirm that the Firebase web app configuration in `web/js/firebase-config.mjs` was supplied by the project administrator. If placeholders are present, the app displays a dedicated configuration error and keeps both login and application views hidden. Firestore reads and writes also stop with a configuration error before any Firestore operation. The web app configuration is not a service account credential. Never add Firebase Admin credentials or private keys to this client application.
+The Firebase web app configuration is in `web/js/firebase-config.mjs`, except the Web API key. The key is kept in `web/js/firebase-api-key.mjs`, which is listed in `.gitignore` and must not be committed. To set it up, copy `web/js/firebase-api-key.example.mjs` to `web/js/firebase-api-key.mjs` and set `API_KEY` to the Web API key from Firebase Console → Project settings → General → Your apps. If the file is missing or `API_KEY` is empty, the app shows "Не знайдено ключ API_KEY"; if the key does not match the Firebase Web API key format (`AIza` followed by 35 characters), it shows an invalid-format error naming the file. In either case, and when other configuration values are placeholders, the app keeps both login and application views hidden. The Web API key is visible to every browser that loads the app, so access is protected by Firestore Security Rules and by restricting the key (HTTP referrers and allowed APIs) in Google Cloud Console, not by hiding it. Firestore reads and writes also stop with a configuration error before any Firestore operation. The web app configuration is not a service account credential. Never add Firebase Admin credentials or private keys to this client application.
 
 Create authorized user accounts in Firebase Authentication; public registration is not provided. `firebase.json` points Firebase CLI to `firestore.rules`. The rules require authentication, validate fields and timestamps for groups, aliases, identifiers, links, and audit events, and check alias/group and link/record references. Audit events can be read and created by authenticated users when the actor matches the authenticated UID; updates and deletes are denied. Deletes are denied for groups, aliases, and identifiers; authenticated users can delete relationship documents only. Rules deployment and real-project behavior have not been verified.
 
