@@ -1,0 +1,27 @@
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+.npm-cache/
+dist/
+build/
+out/
+
+# Firebase service account files
+*-service-account*.json
+serviceAccountKey.json

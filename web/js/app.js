@@ -1,0 +1,659 @@
+import { logOut, observeAuth, signIn } from "./auth.js";
+import { getAuthErrorMessage } from "./auth-errors.mjs";
+import { firebaseConfig, getFirebaseConfigurationState } from "./firebase-config.mjs";
+import { buildAliasViewResults, buildIdentifierViewResults } from "./search.mjs";
+import {
+  addIdentifierToAlias,
+  createAlias,
+  createGroup,
+  loadAliasIdentifierLinks,
+  loadAliases,
+  loadAuditEvents,
+  loadGroups,
+  loadIdentifiers,
+  removeIdentifierFromAlias,
+  updateAlias,
+  updateGroup
+} from "./data.js";
+import {
+  clearLoginError,
+  renderHistory,
+  renderResults,
+  setWorkspaceStatus,
+  showApplication,
+  showApplicationError,
+  showAuthStateError,
+  showConfigurationError,
+  showLogin,
+  showLoginError,
+  showLoading
+} from "./ui.js";
+
+const { configured: firebaseConfigured, errorMessage: firebaseConfigurationError } =
+  getFirebaseConfigurationState(firebaseConfig);
+const loginForm = document.querySelector("#login-form");
+const loginButton = loginForm.querySelector('button[type="submit"]');
+const logoutButton = document.querySelector("#logout-button");
+const groupForm = document.querySelector("#group-form");
+const groupDialog = document.querySelector("#group-dialog");
+const groupDialogTitle = document.querySelector("#group-dialog-title");
+const groupSubmit = document.querySelector("#group-submit");
+const aliasForm = document.querySelector("#alias-form");
+const aliasDialog = document.querySelector("#alias-dialog");
+const aliasDialogTitle = document.querySelector("#alias-dialog-title");
+const aliasSubmit = document.querySelector("#alias-submit");
+const identifierForm = document.querySelector("#identifier-form");
+const identifierDialog = document.querySelector("#identifier-dialog");
+const identifierChoice = document.querySelector("#identifier-choice");
+const newIdentifierField = document.querySelector("#new-identifier-field");
+const newIdentifierInput = document.querySelector("#new-identifier");
+const identifierSubmit = document.querySelector("#identifier-submit");
+const associationForm = document.querySelector("#association-form");
+const associationDialog = document.querySelector("#association-dialog");
+const associationDialogTitle = document.querySelector("#association-dialog-title");
+const aliasChoice = document.querySelector("#alias-choice");
+const newAliasFields = document.querySelector("#new-alias-fields");
+const newAliasName = document.querySelector("#new-alias-name");
+const associationGroup = document.querySelector("#association-group");
+const associationSubmit = document.querySelector("#association-submit");
+const resultsList = document.querySelector("#results-list");
+const resultsGroupFilter = document.querySelector("#results-group-filter");
+const resultsSearch = document.querySelector("#results-search");
+const viewModeButtons = [...document.querySelectorAll("[data-view-mode]")];
+const addButton = document.querySelector("#add-button");
+const addActionMenu = document.querySelector("#add-action-menu");
+const historyList = document.querySelector("#history-list");
+const historyPage = document.querySelector("#history-page");
+const groupsPage = document.querySelector("#groups-page");
+const sidebar = document.querySelector("#sidebar");
+const navToggle = document.querySelector("#nav-toggle");
+const themeToggle = document.querySelector("#theme-toggle");
+
+let signInInProgress = false;
+let submittingGroup = false;
+let submittingAlias = false;
+let submittingIdentifier = false;
+let submittingAssociation = false;
+let editingGroupId = null;
+let editingAliasId = null;
+let selectedAliasForIdentifier = null;
+let selectedIdentifierForAlias = null;
+let currentViewMode = "alias";
+let selectedResult = null;
+let groups = [];
+let aliases = [];
+let identifiers = [];
+let aliasIdentifierLinks = [];
+let auditEvents = [];
+let auditReadError = "";
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (signInInProgress || !firebaseConfigured) return;
+  signInInProgress = true;
+  clearLoginError();
+  loginButton.disabled = true;
+  loginButton.textContent = "Входимо…";
+  const formData = new FormData(loginForm);
+  try {
+    await signIn(String(formData.get("email") ?? "").trim(), String(formData.get("password") ?? ""));
+  } catch (error) {
+    showLoginError(getAuthErrorMessage(error));
+  } finally {
+    signInInProgress = false;
+    loginButton.disabled = false;
+    loginButton.textContent = "Увійти";
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
+  try {
+    await logOut();
+  } catch (error) {
+    console.error("Не вдалося вийти", error);
+    showApplicationError("Не вдалося вийти. Перевірте з’єднання та повторіть спробу.");
+  }
+});
+
+function getOperationErrorMessage(error, action) {
+  if (error?.code?.startsWith("data/")) return error.message;
+  if (error?.code === "permission-denied") {
+    return "Доступ заборонено. Перевірте обліковий запис і правила Firestore.";
+  }
+  if (error?.code === "unavailable" || error?.code === "network-request-failed") {
+    return "Не вдалося з’єднатися з Firestore. Перевірте інтернет і повторіть спробу.";
+  }
+  return `Не вдалося виконати дію «${action}». Перевірте з’єднання та повторіть спробу.`;
+}
+
+async function refreshWorkspace() {
+  setWorkspaceStatus("Завантажуємо підрозділи, псевдоніми та ID…");
+  try {
+    [groups, aliases, identifiers, aliasIdentifierLinks] = await Promise.all([
+      loadGroups(), loadAliases(), loadIdentifiers(), loadAliasIdentifierLinks()
+    ]);
+    auditReadError = "";
+    try {
+      auditEvents = await loadAuditEvents();
+      auditEvents.sort((left, right) => timestampMillis(right.occurredAt) - timestampMillis(left.occurredAt));
+    } catch (error) {
+      auditEvents = [];
+      auditReadError = "Не вдалося завантажити історію. Перевірте доступ до журналу auditEvents у правилах Firestore.";
+      console.error("Не вдалося завантажити історію змін", error);
+    }
+    renderGroupFilterOptions();
+    updateResults();
+    renderHistoryEvents();
+    setWorkspaceStatus(auditReadError, auditReadError ? "error" : "");
+    return true;
+  } catch (error) {
+    console.error("Не вдалося завантажити дані", error);
+    setWorkspaceStatus(getOperationErrorMessage(error, "завантажити дані"), "error");
+    return false;
+  }
+}
+
+function timestampMillis(value) {
+  if (value?.toMillis) return value.toMillis();
+  return value instanceof Date ? value.getTime() : 0;
+}
+
+function renderGroupFilterOptions() {
+  const selectedId = resultsGroupFilter.value;
+  resultsGroupFilter.replaceChildren();
+  const allGroupsOption = document.createElement("option");
+  allGroupsOption.value = "";
+  allGroupsOption.textContent = "Усі підрозділи";
+  resultsGroupFilter.append(allGroupsOption);
+  for (const group of [...groups].sort((left, right) => left.name.localeCompare(right.name))) {
+    const option = document.createElement("option");
+    option.value = group.id;
+    option.textContent = group.name;
+    resultsGroupFilter.append(option);
+  }
+  resultsGroupFilter.value = groups.some((group) => group.id === selectedId) ? selectedId : "";
+}
+
+function updateResults() {
+  const options = {
+    groups,
+    aliases,
+    identifiers,
+    links: aliasIdentifierLinks,
+    groupId: resultsGroupFilter.value,
+    query: resultsSearch.value
+  };
+  const results = currentViewMode === "identifier"
+    ? buildIdentifierViewResults(options)
+    : buildAliasViewResults(options);
+  if (!selectionExists(results, currentViewMode, selectedResult)) selectedResult = null;
+  renderResults(results, currentViewMode, resultsSearch.value, selectedResult, auditEvents, aliasIdentifierLinks, identifiers);
+  updateAddButton();
+}
+
+function selectionExists(results, mode, selection) {
+  if (!selection) return false;
+  if (mode === "alias" && selection.kind === "alias") {
+    return results.some((group) => group.aliases.some((alias) => alias.id === selection.id));
+  }
+  return mode === "identifier" && selection.kind === "identifier"
+    && results.some((identifier) => identifier.id === selection.id);
+}
+
+function updateAddButton() {
+  const hasTarget = currentViewMode === "alias"
+    ? selectedResult?.kind === "alias"
+    : selectedResult?.kind === "identifier";
+  addButton.disabled = currentViewMode === "identifier" && !hasTarget;
+  addButton.title = hasTarget
+    ? (currentViewMode === "alias" ? "Додати ID до вибраного псевдоніма" : "Додати псевдонім до вибраного ID")
+    : "Додати псевдонім або підрозділ";
+}
+
+resultsGroupFilter.addEventListener("change", updateResults);
+resultsSearch.addEventListener("input", updateResults);
+
+for (const button of viewModeButtons) {
+  button.addEventListener("click", () => {
+    currentViewMode = button.dataset.viewMode;
+    selectedResult = null;
+    for (const item of viewModeButtons) {
+      const active = item === button;
+      item.classList.toggle("active", active);
+      item.setAttribute("aria-pressed", String(active));
+    }
+    updateResults();
+  });
+}
+
+resultsList.addEventListener("click", async (event) => {
+  const copyButton = event.target.closest("[data-copy-value]");
+  if (copyButton) {
+    event.stopPropagation();
+    await copyValue(copyButton.dataset.copyValue);
+    return;
+  }
+
+  const editGroupButton = event.target.closest("[data-edit-group]");
+  if (editGroupButton) {
+    closeRowMenus();
+    const group = groups.find((item) => item.id === editGroupButton.dataset.editGroup);
+    if (group) openGroupDialog(group);
+    return;
+  }
+
+  const addGroupButton = event.target.closest("[data-create-group]");
+  if (addGroupButton) {
+    closeRowMenus();
+    openGroupDialog();
+    return;
+  }
+
+  const editAliasButton = event.target.closest("[data-edit-alias], [data-move-alias]");
+  if (editAliasButton) {
+    closeRowMenus();
+    const alias = aliases.find((item) => item.id === editAliasButton.dataset.editAlias || item.id === editAliasButton.dataset.moveAlias);
+    if (alias) openAliasDialog(alias, Boolean(editAliasButton.dataset.moveAlias));
+    return;
+  }
+
+  const addIdentifierButton = event.target.closest("[data-add-identifier]");
+  if (addIdentifierButton) {
+    closeRowMenus();
+    const alias = aliases.find((item) => item.id === addIdentifierButton.dataset.addIdentifier);
+    if (alias) openIdentifierDialog(alias.id);
+    return;
+  }
+
+  const addAliasButton = event.target.closest("[data-add-alias]");
+  if (addAliasButton) {
+    closeRowMenus();
+    const identifier = identifiers.find((item) => item.id === addAliasButton.dataset.addAlias);
+    if (identifier) openAssociationDialog(identifier.id);
+    return;
+  }
+
+  const unlinkButton = event.target.closest("[data-remove-link]");
+  if (unlinkButton) {
+    closeRowMenus();
+    await unlinkIdentifierFromAlias(unlinkButton.dataset.removeLink);
+    return;
+  }
+
+  const selectButton = event.target.closest("[data-select-kind]");
+  if (selectButton) {
+    selectedResult = { kind: selectButton.dataset.selectKind, id: selectButton.dataset.selectId };
+    updateResults();
+  }
+});
+
+async function copyValue(value) {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
+    await navigator.clipboard.writeText(value);
+    setWorkspaceStatus("Скопійовано в буфер обміну.", "success");
+  } catch (error) {
+    console.error("Не вдалося скопіювати значення", error);
+    setWorkspaceStatus("Не вдалося скопіювати. Перевірте дозвіл на буфер обміну.", "error");
+  }
+}
+
+async function unlinkIdentifierFromAlias(linkId) {
+  try {
+    await removeIdentifierFromAlias(linkId);
+    const loaded = await refreshWorkspace();
+    setWorkspaceStatus(
+      loaded ? "ID від’єднано. Спільний запис залишився." : "Зв’язок від’єднано, але список не вдалося оновити.",
+      loaded ? "success" : "error"
+    );
+  } catch (error) {
+    console.error("Не вдалося від’єднати ID", error);
+    setWorkspaceStatus(getOperationErrorMessage(error, "від’єднати ID"), "error");
+  }
+}
+
+addButton.addEventListener("click", () => {
+  if (currentViewMode === "alias" && selectedResult?.kind === "alias") {
+    openIdentifierDialog(selectedResult.id);
+  } else if (currentViewMode === "identifier" && selectedResult?.kind === "identifier") {
+    openAssociationDialog(selectedResult.id);
+  } else if (currentViewMode === "alias") {
+    addActionMenu.hidden = !addActionMenu.hidden;
+  }
+});
+document.querySelector("#add-alias-action").addEventListener("click", () => {
+  addActionMenu.hidden = true;
+  openAliasDialog();
+});
+document.querySelector("#add-group-action").addEventListener("click", () => {
+  addActionMenu.hidden = true;
+  openGroupDialog();
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".add-action-wrap")) addActionMenu.hidden = true;
+  if (!event.target.closest(".row-menu")) closeRowMenus();
+});
+
+function closeRowMenus() {
+  for (const menu of document.querySelectorAll(".row-menu[open], .row-submenu[open]")) menu.open = false;
+}
+
+function openGroupDialog(group = null) {
+  editingGroupId = group?.id ?? null;
+  groupDialogTitle.textContent = group ? "Перейменувати підрозділ" : "Новий підрозділ";
+  groupForm.elements.name.value = group?.name ?? "";
+  groupSubmit.textContent = group ? "Зберегти" : "Створити";
+  if (!groupDialog.open) groupDialog.showModal();
+  groupForm.elements.name.focus();
+}
+
+function populateGroupSelect(select, selectedId = "") {
+  select.replaceChildren();
+  for (const group of [...groups].sort((left, right) => left.name.localeCompare(right.name))) {
+    const option = document.createElement("option");
+    option.value = group.id;
+    option.textContent = group.name;
+    select.append(option);
+  }
+  if (selectedId && groups.some((group) => group.id === selectedId)) select.value = selectedId;
+}
+
+function openAliasDialog(alias = null, focusGroup = false) {
+  if (groups.length === 0 && !alias) {
+    setWorkspaceStatus("Спочатку створіть підрозділ.", "error");
+    return;
+  }
+  editingAliasId = alias?.id ?? null;
+  aliasDialogTitle.textContent = alias ? (focusGroup ? "Перемістити псевдонім" : "Редагувати псевдонім") : "Новий псевдонім";
+  aliasForm.elements.name.value = alias?.name ?? "";
+  populateGroupSelect(aliasForm.elements.groupId, alias?.groupId ?? resultsGroupFilter.value);
+  aliasSubmit.textContent = alias ? "Зберегти" : "Створити";
+  if (!aliasDialog.open) aliasDialog.showModal();
+  (focusGroup ? aliasForm.elements.groupId : aliasForm.elements.name).focus();
+}
+
+function openIdentifierDialog(aliasId) {
+  selectedAliasForIdentifier = aliases.find((item) => item.id === aliasId) ?? null;
+  if (!selectedAliasForIdentifier) return;
+  identifierForm.reset();
+  identifierChoice.replaceChildren();
+  const alreadyLinked = new Set(aliasIdentifierLinks.filter((link) => link.aliasId === aliasId).map((link) => link.identifierId));
+  for (const identifier of [...identifiers].filter((item) => !alreadyLinked.has(item.id)).sort((a, b) => a.value.localeCompare(b.value))) {
+    const option = document.createElement("option");
+    option.value = identifier.id;
+    option.textContent = identifier.value;
+    identifierChoice.append(option);
+  }
+  const createOption = document.createElement("option");
+  createOption.value = "__new__";
+  createOption.textContent = "Ввести нове ID…";
+  identifierChoice.append(createOption);
+  if (identifierChoice.options.length === 1) identifierChoice.value = "__new__";
+  updateIdentifierDialogFields();
+  if (!identifierDialog.open) identifierDialog.showModal();
+  if (identifierChoice.value === "__new__") newIdentifierInput.focus();
+  else identifierChoice.focus();
+}
+
+identifierChoice.addEventListener("change", updateIdentifierDialogFields);
+function updateIdentifierDialogFields() {
+  const isNew = identifierChoice.value === "__new__";
+  newIdentifierField.hidden = !isNew;
+  newIdentifierInput.required = isNew;
+  newIdentifierInput.disabled = !isNew;
+  if (isNew) identifierSubmit.textContent = "Створити й додати";
+  else identifierSubmit.textContent = "Додати";
+}
+
+function openAssociationDialog(identifierId) {
+  selectedIdentifierForAlias = identifiers.find((item) => item.id === identifierId) ?? null;
+  if (!selectedIdentifierForAlias) return;
+  associationForm.reset();
+  associationDialogTitle.textContent = `Додати псевдонім до ID ${selectedIdentifierForAlias.value}`;
+  aliasChoice.replaceChildren();
+  const alreadyLinked = new Set(aliasIdentifierLinks.filter((link) => link.identifierId === identifierId).map((link) => link.aliasId));
+  for (const alias of [...aliases].filter((item) => !alreadyLinked.has(item.id)).sort((a, b) => a.name.localeCompare(b.name))) {
+    const groupName = groups.find((group) => group.id === alias.groupId)?.name ?? "";
+    const option = document.createElement("option");
+    option.value = alias.id;
+    option.textContent = groupName ? `${alias.name} · ${groupName}` : alias.name;
+    aliasChoice.append(option);
+  }
+  const createOption = document.createElement("option");
+  createOption.value = "__new__";
+  createOption.textContent = "Створити псевдонім…";
+  aliasChoice.append(createOption);
+  if (aliasChoice.options.length === 1) aliasChoice.value = "__new__";
+  populateGroupSelect(associationGroup, resultsGroupFilter.value);
+  updateAssociationDialogFields();
+  if (!associationDialog.open) associationDialog.showModal();
+  (aliasChoice.value === "__new__" ? newAliasName : aliasChoice).focus();
+}
+
+aliasChoice.addEventListener("change", updateAssociationDialogFields);
+function updateAssociationDialogFields() {
+  const createNewAlias = aliasChoice.value === "__new__";
+  newAliasFields.hidden = !createNewAlias;
+  newAliasName.required = createNewAlias;
+  associationGroup.required = createNewAlias;
+  associationSubmit.textContent = createNewAlias ? "Створити й додати" : "Додати";
+}
+
+groupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (submittingGroup) return;
+  submittingGroup = true;
+  groupSubmit.disabled = true;
+  const wasEditing = Boolean(editingGroupId);
+  try {
+    if (wasEditing) await updateGroup(editingGroupId, groupForm.elements.name.value);
+    else await createGroup(groupForm.elements.name.value);
+    groupDialog.close();
+    const loaded = await refreshWorkspace();
+    setWorkspaceStatus(loaded ? (wasEditing ? "Підрозділ перейменовано." : "Підрозділ створено.") : "Підрозділ збережено, але список не вдалося оновити.", loaded ? "success" : "error");
+  } catch (error) {
+    console.error("Не вдалося зберегти підрозділ", error);
+    setWorkspaceStatus(getOperationErrorMessage(error, "зберегти підрозділ"), "error");
+  } finally {
+    submittingGroup = false;
+    groupSubmit.disabled = false;
+  }
+});
+
+aliasForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (submittingAlias || groups.length === 0) return;
+  submittingAlias = true;
+  aliasSubmit.disabled = true;
+  const wasEditing = Boolean(editingAliasId);
+  const name = aliasForm.elements.name.value;
+  const groupId = aliasForm.elements.groupId.value;
+  if (wasEditing) {
+    const original = aliases.find((item) => item.id === editingAliasId);
+    if (original && original.groupId !== groupId) {
+      const from = groups.find((group) => group.id === original.groupId)?.name ?? "іншого підрозділу";
+      const to = groups.find((group) => group.id === groupId)?.name ?? "вибраного підрозділу";
+      if (!window.confirm(`Перемістити «${original.name}» із підрозділу «${from}» до «${to}»?`)) {
+        submittingAlias = false;
+        aliasSubmit.disabled = false;
+        setWorkspaceStatus("Переміщення скасовано.");
+        return;
+      }
+    }
+  }
+  try {
+    if (wasEditing) await updateAlias(editingAliasId, name, groupId);
+    else await createAlias(name, groupId);
+    aliasDialog.close();
+    const loaded = await refreshWorkspace();
+    setWorkspaceStatus(loaded ? (wasEditing ? "Псевдонім збережено." : "Псевдонім створено.") : "Псевдонім збережено, але список не вдалося оновити.", loaded ? "success" : "error");
+  } catch (error) {
+    console.error("Не вдалося зберегти псевдонім", error);
+    setWorkspaceStatus(getOperationErrorMessage(error, "зберегти псевдонім"), "error");
+  } finally {
+    submittingAlias = false;
+    aliasSubmit.disabled = false;
+  }
+});
+
+identifierForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (submittingIdentifier || !selectedAliasForIdentifier) return;
+  submittingIdentifier = true;
+  identifierSubmit.disabled = true;
+  const value = identifierChoice.value === "__new__"
+    ? newIdentifierInput.value
+    : identifiers.find((item) => item.id === identifierChoice.value)?.value;
+  try {
+    await addIdentifierToAlias(selectedAliasForIdentifier.id, value ?? "");
+    identifierDialog.close();
+    const loaded = await refreshWorkspace();
+    setWorkspaceStatus(loaded ? "ID пов’язано з псевдонімом." : "ID пов’язано, але список не вдалося оновити.", loaded ? "success" : "error");
+  } catch (error) {
+    console.error("Не вдалося додати ID", error);
+    setWorkspaceStatus(getOperationErrorMessage(error, "додати ID"), "error");
+  } finally {
+    submittingIdentifier = false;
+    identifierSubmit.disabled = false;
+  }
+});
+
+associationForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (submittingAssociation || !selectedIdentifierForAlias) return;
+  submittingAssociation = true;
+  associationSubmit.disabled = true;
+  let createdAlias = false;
+  try {
+    let aliasId = aliasChoice.value;
+    if (aliasId === "__new__") {
+      const created = await createAlias(newAliasName.value, associationGroup.value);
+      aliasId = created.id;
+      createdAlias = true;
+    }
+    await addIdentifierToAlias(aliasId, selectedIdentifierForAlias.value);
+    associationDialog.close();
+    const loaded = await refreshWorkspace();
+    setWorkspaceStatus(loaded ? "Псевдонім пов’язано з ID." : "Зв’язок збережено, але список не вдалося оновити.", loaded ? "success" : "error");
+  } catch (error) {
+    console.error("Не вдалося пов’язати псевдонім з ID", error);
+    const message = getOperationErrorMessage(error, "додати псевдонім");
+    setWorkspaceStatus(createdAlias ? `Псевдонім створено, але ID не вдалося додати до нього. ${message}` : message, "error");
+    if (createdAlias) {
+      associationDialog.close();
+      await refreshWorkspace();
+    }
+  } finally {
+    submittingAssociation = false;
+    associationSubmit.disabled = false;
+  }
+});
+
+for (const closeButton of document.querySelectorAll("[data-close-dialog]")) {
+  closeButton.addEventListener("click", () => closeButton.closest("dialog").close());
+}
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+}
+
+function renderHistoryEvents() {
+  const events = auditEvents.map((event) => ({
+    ...event,
+    description: describeAuditEvent(event),
+    displayTime: formatDateTime(event.occurredAt),
+    displayUser: event.actorEmail || `Користувач ${event.actorUid}`
+  }));
+  renderHistory(events, auditReadError);
+}
+
+function describeAuditEvent(event) {
+  const previous = event.previousValues ?? {};
+  const next = event.newValues ?? {};
+  if (event.entityType === "group") return event.actionType === "created"
+    ? `Створено підрозділ ${next.name}`
+    : `Підрозділ перейменовано: ${previous.name} → ${next.name}`;
+  if (event.entityType === "alias") {
+    if (event.actionType === "created") return `Створено псевдонім ${next.name}`;
+    if (event.actionType === "renamed") return `Псевдонім перейменовано: ${previous.name} → ${next.name}`;
+    if (event.actionType === "moved") return `Псевдонім переміщено з підрозділу ${previous.groupName} до підрозділу ${next.groupName}`;
+  }
+  if (event.entityType === "identifier") return `Створено ID ${next.value}`;
+  if (event.entityType === "aliasIdentifierLink") {
+    return event.actionType === "added"
+      ? `Додано ID ${next.identifierValue} до ${next.aliasName}`
+      : `ID ${previous.identifierValue} від’єднано від ${previous.aliasName}`;
+  }
+  return "Зафіксовано зміну";
+}
+
+function formatDateTime(value) {
+  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
+  return date ? new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(date) : "Щойно";
+}
+
+function showPage(pageId) {
+  groupsPage.hidden = pageId !== "groups-page";
+  historyPage.hidden = pageId !== "history-page";
+  for (const button of document.querySelectorAll("[data-page-target]")) {
+    const active = button.dataset.pageTarget === pageId;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  sidebar.classList.remove("nav-open");
+  navToggle.setAttribute("aria-expanded", "false");
+  if (pageId === "history-page") renderHistoryEvents();
+  else updateResults();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+for (const button of document.querySelectorAll("[data-page-target]")) {
+  button.addEventListener("click", () => showPage(button.dataset.pageTarget));
+}
+navToggle.addEventListener("click", () => {
+  const open = sidebar.classList.toggle("nav-open");
+  navToggle.setAttribute("aria-expanded", String(open));
+  navToggle.setAttribute("aria-label", open ? "Закрити навігацію" : "Відкрити навігацію");
+});
+
+function applyTheme(theme, persist = false) {
+  document.documentElement.dataset.theme = theme;
+  const nextTheme = theme === "dark" ? "світлу" : "темну";
+  themeToggle.setAttribute("aria-label", `Перемкнути на ${nextTheme} тему`);
+  themeToggle.title = `Перемкнути на ${nextTheme} тему`;
+  document.querySelector("#theme-label").textContent = theme === "dark" ? "Темна" : "Світла";
+  const icon = themeToggle.querySelector("svg");
+  icon.innerHTML = theme === "dark"
+    ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l-1.42 1.42m11.3-11.3 1.42-1.42"/>'
+    : '<path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8 8.6 8.6 0 1 0 20.2 15.2Z"/>';
+  if (persist) {
+    try { localStorage.setItem("analitycmanager-theme", theme); } catch { /* Local storage may be unavailable. */ }
+  }
+}
+
+let savedTheme = null;
+try { savedTheme = localStorage.getItem("analitycmanager-theme"); } catch { /* Local storage may be unavailable. */ }
+applyTheme(savedTheme === "light" || savedTheme === "dark"
+  ? savedTheme
+  : (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+themeToggle.addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
+});
+
+if (!firebaseConfigured) {
+  showConfigurationError(firebaseConfigurationError);
+} else {
+  showLoading();
+  observeAuth((user) => {
+    if (user) {
+      showApplication(user);
+      void refreshWorkspace();
+    } else {
+      showLogin();
+    }
+  }, (error) => {
+    showAuthStateError(getAuthErrorMessage(error, "Не вдалося перевірити стан входу. Перезавантажте сторінку або зверніться до адміністратора."));
+  });
+}
