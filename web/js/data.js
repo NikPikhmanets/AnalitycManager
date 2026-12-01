@@ -75,7 +75,7 @@ export function createDataAccess(isConfigured, loadFirestore) {
     const groupRef = firestore.doc(firestore.collection(db, "groups"));
     const eventRef = auditReference(firestore, db);
 
-    await firestore.runTransaction(db, (transaction) => {
+    await firestore.runTransaction(db, async (transaction) => {
       const timestamp = firestore.serverTimestamp();
       transaction.set(groupRef, { name: cleanName, createdAt: timestamp, updatedAt: timestamp });
       transaction.set(eventRef, buildAuditEvent(firestore, auth.currentUser, {

@@ -63,7 +63,7 @@ function emptyRow(message) {
   return row;
 }
 
-export function renderResults(results, mode, query, selected = null, auditEvents = [], links = [], identifiers = [], emptyMessage = "") {
+export function renderResults(results, mode, query, selected = null, links = [], identifiers = [], emptyMessage = "") {
   const list = document.querySelector("#results-list");
   const title = document.querySelector("#results-title");
   const summary = document.querySelector("#results-summary");
@@ -106,7 +106,7 @@ export function renderResults(results, mode, query, selected = null, auditEvents
           .filter((link) => link.aliasId === alias.id)
           .map((link) => identifiersById.get(link.identifierId))
           .filter(Boolean);
-        aliases.append(makeAliasRow({ ...alias, identifiers: allLinkedIds }, groupsById.get(alias.groupId)?.name ?? group.name, selected, auditEvents, links));
+        aliases.append(makeAliasRow({ ...alias, identifiers: allLinkedIds }, groupsById.get(alias.groupId)?.name ?? group.name, selected, links));
       }
       groupRow.append(heading, aliases);
       list.append(groupRow);
@@ -115,10 +115,10 @@ export function renderResults(results, mode, query, selected = null, auditEvents
   }
 
   summary.textContent = `${results.length} ID зі зв’язками`;
-  for (const identifier of results) list.append(makeIdentifierRow(identifier, selected, auditEvents, links));
+  for (const identifier of results) list.append(makeIdentifierRow(identifier, selected, links));
 }
 
-function makeAliasRow(alias, groupName, selected, auditEvents, links) {
+function makeAliasRow(alias, groupName, selected, links) {
   const row = document.createElement("li");
   row.className = `record-row alias-row${selected?.kind === "alias" && selected.id === alias.id ? " selected" : ""}`;
   const main = document.createElement("button");
@@ -130,9 +130,8 @@ function makeAliasRow(alias, groupName, selected, auditEvents, links) {
   const name = document.createElement("span");
   name.className = "record-name";
   name.textContent = alias.name;
-  name.title = alias.name;
+  setCreatedTooltip(name, alias);
   main.append(name);
-  main.title = makeRecordTooltip(alias, "alias", auditEvents);
 
   const ids = document.createElement("div");
   ids.className = "inline-ids";
@@ -142,43 +141,47 @@ function makeAliasRow(alias, groupName, selected, auditEvents, links) {
     empty.textContent = "ID не пов’язані";
     ids.append(empty);
   } else {
-    for (const identifier of alias.identifiers) ids.append(makeIdChip(identifier, auditEvents));
+    for (const identifier of alias.identifiers) ids.append(makeIdChip(identifier));
   }
 
-  const info = makeRecordInfo(alias, "alias", auditEvents);
   const visibleIdentifierIds = new Set(alias.identifiers.map((identifier) => identifier.id));
   const menu = makeAliasMenu(alias, links.filter((link) => link.aliasId === alias.id && visibleIdentifierIds.has(link.identifierId)));
-  row.append(main, ids, makeCopyButton(alias.name, `Копіювати псевдонім ${alias.name}`), info, menu);
+  row.append(main, ids, menu);
   return row;
 }
 
-function makeIdChip(identifier, auditEvents) {
-  const chip = document.createElement("span");
+// Clicking an ID copies its value; the alias name never copies.
+function makeIdChip(identifier) {
+  const chip = document.createElement("button");
+  chip.type = "button";
   chip.className = "id-chip";
+  chip.dataset.copyValue = identifier.value;
   const text = document.createElement("code");
   text.textContent = identifier.value;
-  text.title = makeRecordTooltip(identifier, "identifier", auditEvents);
-  const info = makeRecordInfo(identifier, "identifier", auditEvents);
-  const copy = makeCopyButton(identifier.value, `Копіювати ID ${identifier.value}`);
-  chip.append(text, info, copy);
+  chip.append(text);
+  setCreatedTooltip(chip, identifier);
+  chip.setAttribute("aria-label", `Копіювати ID ${identifier.value}. ${createdText(identifier)}`);
   return chip;
 }
 
-function makeIdentifierRow(identifier, selected, auditEvents, links) {
+function makeIdentifierRow(identifier, selected, links) {
   const row = document.createElement("li");
-  row.className = `record-row identifier-row${selected?.kind === "identifier" && selected.id === identifier.id ? " selected" : ""}`;
+  const isSelected = selected?.kind === "identifier" && selected.id === identifier.id;
+  row.className = `record-row identifier-row${isSelected ? " selected" : ""}`;
+  // The ID text copies its value and also selects the row (the selected ID is the "+ Додати" target).
   const main = document.createElement("button");
   main.type = "button";
   main.className = "record-select identifier-select";
+  main.dataset.copyValue = identifier.value;
   main.dataset.selectKind = "identifier";
   main.dataset.selectId = identifier.id;
-  main.setAttribute("aria-pressed", String(selected?.kind === "identifier" && selected.id === identifier.id));
+  main.setAttribute("aria-pressed", String(isSelected));
+  main.setAttribute("aria-label", `Копіювати ID ${identifier.value}. ${createdText(identifier)}`);
   const idValue = document.createElement("span");
   idValue.className = "record-name id-record-name";
   idValue.textContent = identifier.value;
-  idValue.title = makeRecordTooltip(identifier, "identifier", auditEvents);
+  setCreatedTooltip(idValue, identifier);
   main.append(idValue);
-  main.title = idValue.title;
 
   const aliases = document.createElement("ul");
   aliases.className = "linked-aliases-list";
@@ -187,16 +190,15 @@ function makeIdentifierRow(identifier, selected, auditEvents, links) {
     const aliasName = document.createElement("span");
     aliasName.className = "linked-alias-name";
     aliasName.textContent = alias.name;
-    aliasName.title = makeRecordTooltip(alias, "alias", auditEvents);
+    setCreatedTooltip(aliasName, alias);
     const groupName = document.createElement("span");
     groupName.className = "linked-alias-group";
     groupName.textContent = alias.groupName;
-    item.append(aliasName, groupName, makeRecordInfo(alias, "alias", auditEvents), makeCopyButton(alias.name, `Копіювати псевдонім ${alias.name}`));
+    item.append(aliasName, groupName);
     aliases.append(item);
   }
-  const info = makeRecordInfo(identifier, "identifier", auditEvents);
   const menu = makeIdentifierMenu(identifier, identifier.aliases, links);
-  row.append(main, aliases, makeCopyButton(identifier.value, `Копіювати ID ${identifier.value}`), info, menu);
+  row.append(main, aliases, menu);
   return row;
 }
 
@@ -264,83 +266,33 @@ function menuAction(label, dataAttributes) {
   return button;
 }
 
-function makeRecordInfo(record, kind, auditEvents) {
-  const info = document.createElement("details");
-  info.className = "record-info";
-  const summary = document.createElement("summary");
-  summary.textContent = "i";
-  summary.title = "Дати запису";
-  summary.setAttribute("aria-label", "Показати дати запису");
-  const content = document.createElement("div");
-  content.className = "record-info-popover";
-  const created = record.createdAt;
-  const updated = lastRecordChange(record, kind, auditEvents);
-  if (created) content.append(makeDateLine("Створено", created));
-  if (updated) content.append(makeDateLine("Остання зміна", updated));
-  if (!created && !updated) {
-    const unavailable = document.createElement("p");
-    unavailable.textContent = "Дати запису невідомі.";
-    content.append(unavailable);
-  }
-  info.append(summary, content);
-  return info;
+function createdText(record) {
+  const date = record.createdAt?.toDate ? record.createdAt.toDate()
+    : record.createdAt instanceof Date ? record.createdAt : null;
+  return date
+    ? `Створено: ${new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(date)}`
+    : "Дата створення невідома";
 }
 
-function lastRecordChange(record, kind, auditEvents) {
-  const matchingEvents = auditEvents.filter((event) => {
-    if (event.entityType === kind && event.entityId === record.id) return true;
-    if (kind === "alias") return event.relatedEntityIds?.aliasId === record.id;
-    if (kind === "identifier") return event.relatedEntityIds?.identifierId === record.id;
-    return false;
-  });
-  const latest = matchingEvents.reduce((max, event) => Math.max(max, timestampMillis(event.occurredAt)), 0);
-  return latest ? new Date(latest) : record.updatedAt;
+function setCreatedTooltip(element, record) {
+  element.dataset.tooltip = createdText(record);
 }
 
-function makeRecordTooltip(record, kind, auditEvents) {
-  const created = record.createdAt;
-  const updated = lastRecordChange(record, kind, auditEvents);
-  const createdText = created ? formatRecordDate(created) : "невідомо";
-  const updatedText = updated ? formatRecordDate(updated) : "невідомо";
-  return `Створено: ${createdText}. Остання зміна: ${updatedText}. Натисніть «i», щоб переглянути дати.`;
-}
+let toastTimer = null;
 
-function formatRecordDate(value) {
-  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
-  return date ? new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(date) : "невідомо";
-}
-
-function makeDateLine(label, value) {
-  const line = document.createElement("p");
-  const name = document.createElement("span");
-  name.textContent = `${label}: `;
-  const date = document.createElement("time");
-  const parsed = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
-  date.textContent = parsed
-    ? new Intl.DateTimeFormat("uk-UA", { dateStyle: "medium", timeStyle: "short" }).format(parsed)
-    : "—";
-  line.append(name, date);
-  return line;
-}
-
-function makeCopyButton(value, label) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button copy-icon-button";
-  button.title = label;
-  button.setAttribute("aria-label", label);
-  button.dataset.copyValue = value;
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  icon.setAttribute("viewBox", "0 0 24 24");
-  icon.setAttribute("aria-hidden", "true");
-  icon.innerHTML = '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>';
-  button.append(icon);
-  return button;
-}
-
-function timestampMillis(value) {
-  if (value?.toMillis) return value.toMillis();
-  return value instanceof Date ? value.getTime() : 0;
+export function showToast(message, kind = "success") {
+  const toast = document.querySelector("#toast");
+  toast.textContent = message;
+  toast.className = `toast ${kind}`;
+  toast.hidden = false;
+  // Restart the enter animation when toasts follow each other.
+  void toast.offsetWidth;
+  toast.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove("visible");
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 200);
+  }, 1800);
 }
 
 function formatAuditTime(value) {

@@ -26,7 +26,8 @@ import {
   showConfigurationError,
   showLogin,
   showLoginError,
-  showLoading
+  showLoading,
+  showToast
 } from "./ui.js";
 
 const { configured: firebaseConfigured, errorMessage: firebaseConfigurationError } =
@@ -244,7 +245,7 @@ function updateResults() {
     : buildAliasViewResults(options);
   if (!selectionExists(results, currentViewMode, selectedResult)) selectedResult = null;
   updateGroupHeading();
-  renderResults(results, currentViewMode, resultsSearch.value, selectedResult, auditEvents, aliasIdentifierLinks, identifiers, emptyResultsMessage());
+  renderResults(results, currentViewMode, resultsSearch.value, selectedResult, aliasIdentifierLinks, identifiers, emptyResultsMessage());
   updateAddButton();
 }
 
@@ -295,6 +296,10 @@ resultsList.addEventListener("click", async (event) => {
   const copyButton = event.target.closest("[data-copy-value]");
   if (copyButton) {
     event.stopPropagation();
+    if (copyButton.dataset.selectKind) {
+      selectedResult = { kind: copyButton.dataset.selectKind, id: copyButton.dataset.selectId };
+      updateResults();
+    }
     await copyValue(copyButton.dataset.copyValue);
     return;
   }
@@ -356,10 +361,10 @@ async function copyValue(value) {
   try {
     if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
     await navigator.clipboard.writeText(value);
-    setWorkspaceStatus("Скопійовано в буфер обміну.", "success");
+    showToast("Скопійовано в буфер");
   } catch (error) {
     console.error("Не вдалося скопіювати значення", error);
-    setWorkspaceStatus("Не вдалося скопіювати. Перевірте дозвіл на буфер обміну.", "error");
+    showToast("Не вдалося скопіювати. Перевірте дозвіл на буфер обміну.", "error");
   }
 }
 
