@@ -99,11 +99,7 @@
                 <div class="panel-heading list-heading">
                   <div><h2 id="results-title">Псевдоніми</h2><p id="results-summary"></p></div>
                   <div class="add-action-wrap">
-                    <button id="add-button" type="button">+ Додати</button>
-                    <div id="add-action-menu" class="add-action-menu" hidden>
-                      <button id="add-alias-action" type="button">Псевдонім</button>
-                      <button id="add-group-action" type="button">Підрозділ</button>
-                    </div>
+                    <button id="add-button" class="toolbar-add-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Додати</span></button>
                   </div>
                 </div>
                 <ul id="results-list" class="browse-results simplified-results" aria-label="Підрозділи, псевдоніми та ID"></ul>
@@ -142,10 +138,9 @@
 
     <dialog id="identifier-dialog" class="form-dialog" aria-labelledby="identifier-dialog-title">
       <div class="dialog-heading"><h2 id="identifier-dialog-title">Додати ID</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Закрити">×</button></div>
-      <form id="identifier-form" class="dialog-form">
-        <label for="identifier-choice">ID</label>
-        <select id="identifier-choice" name="identifierChoice" required></select>
-        <div id="new-identifier-field" hidden><label for="new-identifier">Нове ID</label><input id="new-identifier" name="identifier" type="text" autocomplete="off"></div>
+      <form id="identifier-form" class="dialog-form" novalidate>
+        <div class="dialog-field"><label for="new-identifier">ID</label><input id="new-identifier" name="identifier" type="text" autocomplete="off" aria-describedby="identifier-error"></div>
+        <p id="identifier-error" class="message error dialog-error" role="alert" hidden></p>
         <div class="dialog-actions"><button id="identifier-submit" type="submit">Додати</button><button class="secondary" type="button" data-close-dialog>Скасувати</button></div>
       </form>
     </dialog>

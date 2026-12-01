@@ -91,14 +91,7 @@ export function renderResults(results, mode, query, selected = null, links = [],
       const count = document.createElement("span");
       count.className = "group-alias-count";
       count.textContent = `${group.aliases.length}`;
-      const editGroup = document.createElement("button");
-      editGroup.type = "button";
-      editGroup.className = "icon-button compact-icon-button";
-      editGroup.textContent = "✎";
-      editGroup.title = `Перейменувати підрозділ ${group.name}`;
-      editGroup.setAttribute("aria-label", editGroup.title);
-      editGroup.dataset.editGroup = group.id;
-      heading.append(groupName, count, editGroup);
+      heading.append(groupName, count);
       const aliases = document.createElement("ul");
       aliases.className = "result-list";
       for (const alias of group.aliases) {
@@ -146,7 +139,10 @@ function makeAliasRow(alias, groupName, selected, links) {
 
   const visibleIdentifierIds = new Set(alias.identifiers.map((identifier) => identifier.id));
   const menu = makeAliasMenu(alias, links.filter((link) => link.aliasId === alias.id && visibleIdentifierIds.has(link.identifierId)));
-  row.append(main, ids, menu);
+  const actions = document.createElement("div");
+  actions.className = "row-actions";
+  actions.append(makeAddIdentifierButton(alias), menu);
+  row.append(main, ids, actions);
   return row;
 }
 
@@ -202,11 +198,30 @@ function makeIdentifierRow(identifier, selected, links) {
   return row;
 }
 
+// Opens the "Додати ID" dialog through the existing data-add-identifier handler.
+function makeAddIdentifierButton(alias) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "icon-button row-add-button";
+  button.dataset.addIdentifier = alias.id;
+  const label = `Додати ID до ${alias.name}`;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M12 5v14M5 12h14");
+  icon.append(path);
+  button.append(icon);
+  return button;
+}
+
 function makeAliasMenu(alias, links) {
   const menu = makeMenu("Меню псевдоніма");
-  menu.append(menuAction("Перейменувати", { "data-edit-alias": alias.id }));
-  menu.append(menuAction("Перемістити до підрозділу", { "data-move-alias": alias.id }));
-  menu.append(menuAction("Додати ID", { "data-add-identifier": alias.id }));
+  const items = menu.querySelector(".context-menu");
+  items.append(menuAction("Перейменувати", { "data-edit-alias": alias.id }));
+  items.append(menuAction("Перемістити до підрозділу", { "data-move-alias": alias.id }));
   if (links.length) {
     const submenu = document.createElement("details");
     submenu.className = "row-submenu";
@@ -219,14 +234,15 @@ function makeAliasMenu(alias, links) {
       list.append(menuAction(`Від’єднати ${value}`, { "data-remove-link": link.id }));
     }
     submenu.append(summary, list);
-    menu.querySelector(".context-menu").append(submenu);
+    items.append(submenu);
   }
   return menu;
 }
 
 function makeIdentifierMenu(identifier, aliases, links) {
   const menu = makeMenu("Меню ID");
-  menu.append(menuAction("Додати псевдонім", { "data-add-alias": identifier.id }));
+  const items = menu.querySelector(".context-menu");
+  items.append(menuAction("Додати псевдонім", { "data-add-alias": identifier.id }));
   if (aliases.length) {
     const submenu = document.createElement("details");
     submenu.className = "row-submenu";
@@ -239,7 +255,7 @@ function makeIdentifierMenu(identifier, aliases, links) {
       if (link) list.append(menuAction(`Від’єднати ${alias.name}`, { "data-remove-link": link.id }));
     }
     submenu.append(summary, list);
-    menu.querySelector(".context-menu").append(submenu);
+    items.append(submenu);
   }
   return menu;
 }

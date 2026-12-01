@@ -45,9 +45,9 @@ const aliasDialogTitle = document.querySelector("#alias-dialog-title");
 const aliasSubmit = document.querySelector("#alias-submit");
 const identifierForm = document.querySelector("#identifier-form");
 const identifierDialog = document.querySelector("#identifier-dialog");
-const identifierChoice = document.querySelector("#identifier-choice");
-const newIdentifierField = document.querySelector("#new-identifier-field");
+const identifierDialogTitle = document.querySelector("#identifier-dialog-title");
 const newIdentifierInput = document.querySelector("#new-identifier");
+const identifierError = document.querySelector("#identifier-error");
 const identifierSubmit = document.querySelector("#identifier-submit");
 const associationForm = document.querySelector("#association-form");
 const associationDialog = document.querySelector("#association-dialog");
@@ -65,7 +65,6 @@ const renameSelectedGroupButton = document.querySelector("#rename-selected-group
 const resultsSearch = document.querySelector("#results-search");
 const viewModeButtons = [...document.querySelectorAll("[data-view-mode]")];
 const addButton = document.querySelector("#add-button");
-const addActionMenu = document.querySelector("#add-action-menu");
 const historyList = document.querySelector("#history-list");
 const historyPage = document.querySelector("#history-page");
 const groupsPage = document.querySelector("#groups-page");
@@ -258,14 +257,14 @@ function selectionExists(results, mode, selection) {
     && results.some((identifier) => identifier.id === selection.id);
 }
 
+// The main "Додати" button always adds an alias. In ID mode with a selected ID it
+// links an existing or new alias to that ID; adding an ID to an alias uses the row "+" button.
 function updateAddButton() {
-  const hasTarget = currentViewMode === "alias"
-    ? selectedResult?.kind === "alias"
-    : selectedResult?.kind === "identifier";
-  addButton.disabled = currentViewMode === "identifier" && !hasTarget;
-  addButton.title = hasTarget
-    ? (currentViewMode === "alias" ? "Додати ID до вибраного псевдоніма" : "Додати псевдонім до вибраного ID")
-    : "Додати псевдонім або підрозділ";
+  const label = currentViewMode === "identifier" && selectedResult?.kind === "identifier"
+    ? "Додати псевдонім до вибраного ID"
+    : "Додати псевдонім";
+  addButton.title = label;
+  addButton.setAttribute("aria-label", label);
 }
 
 groupsNav.addEventListener("click", (event) => {
@@ -301,14 +300,6 @@ resultsList.addEventListener("click", async (event) => {
       updateResults();
     }
     await copyValue(copyButton.dataset.copyValue);
-    return;
-  }
-
-  const editGroupButton = event.target.closest("[data-edit-group]");
-  if (editGroupButton) {
-    closeRowMenus();
-    const group = groups.find((item) => item.id === editGroupButton.dataset.editGroup);
-    if (group) openGroupDialog(group);
     return;
   }
 
@@ -383,26 +374,27 @@ async function unlinkIdentifierFromAlias(linkId) {
 }
 
 addButton.addEventListener("click", () => {
-  if (currentViewMode === "alias" && selectedResult?.kind === "alias") {
-    openIdentifierDialog(selectedResult.id);
-  } else if (currentViewMode === "identifier" && selectedResult?.kind === "identifier") {
+  if (currentViewMode === "identifier" && selectedResult?.kind === "identifier") {
     openAssociationDialog(selectedResult.id);
-  } else if (currentViewMode === "alias") {
-    addActionMenu.hidden = !addActionMenu.hidden;
+  } else {
+    openAliasDialog();
   }
 });
-document.querySelector("#add-alias-action").addEventListener("click", () => {
-  addActionMenu.hidden = true;
-  openAliasDialog();
-});
-document.querySelector("#add-group-action").addEventListener("click", () => {
-  addActionMenu.hidden = true;
-  openGroupDialog();
-});
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".add-action-wrap")) addActionMenu.hidden = true;
   if (!event.target.closest(".row-menu")) closeRowMenus();
 });
+
+// Open a row menu upwards when there is not enough room below it in the viewport.
+resultsList.addEventListener("toggle", (event) => {
+  const menu = event.target;
+  if (!menu.matches?.(".row-menu")) return;
+  menu.classList.remove("open-up");
+  if (!menu.open) return;
+  const popover = menu.querySelector(":scope > .context-menu");
+  const menuTop = menu.getBoundingClientRect().top;
+  const { bottom, height } = popover.getBoundingClientRect();
+  if (bottom > window.innerHeight - 8 && menuTop - height > 8) menu.classList.add("open-up");
+}, true);
 
 function closeRowMenus() {
   for (const menu of document.querySelectorAll(".row-menu[open], .row-submenu[open]")) menu.open = false;
@@ -442,38 +434,26 @@ function openAliasDialog(alias = null, focusGroup = false) {
   (focusGroup ? aliasForm.elements.groupId : aliasForm.elements.name).focus();
 }
 
+// Opened by the alias row "+" button. An entered value that already exists globally is reused
+// by addIdentifierToAlias; a value already linked to this alias is rejected inside the dialog.
 function openIdentifierDialog(aliasId) {
   selectedAliasForIdentifier = aliases.find((item) => item.id === aliasId) ?? null;
   if (!selectedAliasForIdentifier) return;
   identifierForm.reset();
-  identifierChoice.replaceChildren();
-  const alreadyLinked = new Set(aliasIdentifierLinks.filter((link) => link.aliasId === aliasId).map((link) => link.identifierId));
-  for (const identifier of [...identifiers].filter((item) => !alreadyLinked.has(item.id)).sort((a, b) => a.value.localeCompare(b.value))) {
-    const option = document.createElement("option");
-    option.value = identifier.id;
-    option.textContent = identifier.value;
-    identifierChoice.append(option);
-  }
-  const createOption = document.createElement("option");
-  createOption.value = "__new__";
-  createOption.textContent = "Ввести нове ID…";
-  identifierChoice.append(createOption);
-  if (identifierChoice.options.length === 1) identifierChoice.value = "__new__";
-  updateIdentifierDialogFields();
+  setIdentifierError("");
+  identifierDialogTitle.textContent = `Додати ID до ${selectedAliasForIdentifier.name}`;
   if (!identifierDialog.open) identifierDialog.showModal();
-  if (identifierChoice.value === "__new__") newIdentifierInput.focus();
-  else identifierChoice.focus();
+  newIdentifierInput.focus();
 }
 
-identifierChoice.addEventListener("change", updateIdentifierDialogFields);
-function updateIdentifierDialogFields() {
-  const isNew = identifierChoice.value === "__new__";
-  newIdentifierField.hidden = !isNew;
-  newIdentifierInput.required = isNew;
-  newIdentifierInput.disabled = !isNew;
-  if (isNew) identifierSubmit.textContent = "Створити й додати";
-  else identifierSubmit.textContent = "Додати";
+function setIdentifierError(message) {
+  identifierError.textContent = message;
+  identifierError.hidden = !message;
+  if (message) newIdentifierInput.setAttribute("aria-invalid", "true");
+  else newIdentifierInput.removeAttribute("aria-invalid");
 }
+
+newIdentifierInput.addEventListener("input", () => setIdentifierError(""));
 
 function openAssociationDialog(identifierId) {
   selectedIdentifierForAlias = identifiers.find((item) => item.id === identifierId) ?? null;
@@ -573,17 +553,18 @@ identifierForm.addEventListener("submit", async (event) => {
   if (submittingIdentifier || !selectedAliasForIdentifier) return;
   submittingIdentifier = true;
   identifierSubmit.disabled = true;
-  const value = identifierChoice.value === "__new__"
-    ? newIdentifierInput.value
-    : identifiers.find((item) => item.id === identifierChoice.value)?.value;
+  setIdentifierError("");
   try {
-    await addIdentifierToAlias(selectedAliasForIdentifier.id, value ?? "");
+    await addIdentifierToAlias(selectedAliasForIdentifier.id, newIdentifierInput.value);
     identifierDialog.close();
     const loaded = await refreshWorkspace();
     setWorkspaceStatus(loaded ? "ID пов’язано з псевдонімом." : "ID пов’язано, але список не вдалося оновити.", loaded ? "success" : "error");
   } catch (error) {
     console.error("Не вдалося додати ID", error);
-    setWorkspaceStatus(getOperationErrorMessage(error, "додати ID"), "error");
+    setIdentifierError(error?.code === "data/duplicate-link"
+      ? "Цей ID уже додано до цього псевдоніма."
+      : getOperationErrorMessage(error, "додати ID"));
+    newIdentifierInput.focus();
   } finally {
     submittingIdentifier = false;
     identifierSubmit.disabled = false;
