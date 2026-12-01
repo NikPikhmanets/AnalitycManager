@@ -49,10 +49,11 @@ export function buildAuditEvent(firestore, user, event) {
 
 const FIRESTORE_SDK_URL = "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-export function createDataAccess(isConfigured, loadFirestore) {
+// loadFirebase is injectable for tests; the app always uses ./firebase.js.
+export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () => import("./firebase.js")) {
   async function dependencies() {
     assertFirebaseConfigured(isConfigured);
-    const [firestore, firebase] = await Promise.all([loadFirestore(), import("./firebase.js")]);
+    const [firestore, firebase] = await Promise.all([loadFirestore(), loadFirebase()]);
     assertFirebaseConfigured(isConfigured && firebase.db !== null);
     return { firestore, db: firebase.db, auth: firebase.auth };
   }
@@ -66,6 +67,10 @@ export function createDataAccess(isConfigured, loadFirestore) {
     const snapshot = await firestore.getDocs(firestore.collection(db, collectionName));
     return snapshot.docs.map((document) => ({ id: document.id, ...document.data() }));
   }
+
+  // Reads used by the operations below go through this instance, not the module-level exports.
+  const loadGroups = () => loadCollection("groups");
+  const loadAliases = () => loadCollection("aliases");
 
   async function createGroup(name) {
     const cleanName = validateName(name, "Підрозділ");
@@ -156,6 +161,7 @@ export function createDataAccess(isConfigured, loadFirestore) {
     const groupRef = firestore.doc(db, "groups", groupId);
     const renameEventRef = auditReference(firestore, db);
     const moveEventRef = auditReference(firestore, db);
+    let changed = false;
 
     await firestore.runTransaction(db, async (transaction) => {
       const [aliasSnapshot, groupSnapshot] = await Promise.all([
@@ -164,17 +170,24 @@ export function createDataAccess(isConfigured, loadFirestore) {
       if (!aliasSnapshot.exists()) throw missingRecordError("Псевдонім");
       if (!groupSnapshot.exists()) throw missingRecordError("Підрозділ");
       const previous = aliasSnapshot.data();
+      const nameChanged = previous.name !== cleanName;
+      const groupChanged = previous.groupId !== groupId;
+      // Nothing changed: finish without writing the alias or an audit event.
+      if (!nameChanged && !groupChanged) {
+        changed = false;
+        return;
+      }
       const destinationName = groupSnapshot.data().name;
       transaction.update(aliasRef, { name: cleanName, groupId, updatedAt: firestore.serverTimestamp() });
 
-      if (previous.name !== cleanName) {
+      if (nameChanged) {
         transaction.set(renameEventRef, buildAuditEvent(firestore, auth.currentUser, {
           entityType: "alias", entityId: aliasId, actionType: "renamed",
           previousValues: { name: previous.name }, newValues: { name: cleanName },
           relatedEntityIds: { groupId }
         }));
       }
-      if (previous.groupId !== groupId) {
+      if (groupChanged) {
         const sourceName = groups.find((item) => item.id === previous.groupId)?.name ?? "Невідомий підрозділ";
         transaction.set(moveEventRef, buildAuditEvent(firestore, auth.currentUser, {
           entityType: "alias", entityId: aliasId, actionType: "moved",
@@ -183,14 +196,9 @@ export function createDataAccess(isConfigured, loadFirestore) {
           relatedEntityIds: { fromGroupId: previous.groupId, toGroupId: groupId }
         }));
       }
-      if (previous.name === cleanName && previous.groupId === groupId) {
-        transaction.set(renameEventRef, buildAuditEvent(firestore, auth.currentUser, {
-          entityType: "alias", entityId: aliasId, actionType: "renamed",
-          previousValues: { name: previous.name }, newValues: { name: cleanName },
-          relatedEntityIds: { groupId }
-        }));
-      }
+      changed = true;
     });
+    return { changed };
   }
 
   async function addIdentifierToAlias(aliasId, value) {
@@ -272,8 +280,8 @@ export function createDataAccess(isConfigured, loadFirestore) {
   }
 
   return {
-    loadGroups: () => loadCollection("groups"),
-    loadAliases: () => loadCollection("aliases"),
+    loadGroups,
+    loadAliases,
     loadIdentifiers: () => loadCollection("identifiers"),
     loadAliasIdentifierLinks: () => loadCollection("aliasIdentifierLinks"),
     loadAuditEvents: () => loadCollection("auditEvents"),
