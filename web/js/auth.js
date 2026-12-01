@@ -1,3 +1,5 @@
+import { loginToServiceEmail } from "./login.mjs";
+
 const FIREBASE_AUTH_SDK = "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
 async function loadAuthDependencies() {
@@ -18,7 +20,9 @@ export async function observeAuth(onUser, onError) {
   }
 }
 
-export async function signIn(email, password) {
+// Accepts a login (not an email). Invalid logins are rejected before any Firebase request.
+export async function signIn(login, password) {
+  const email = loginToServiceEmail(login);
   const { firebaseAuth, auth } = await loadAuthDependencies();
   return firebaseAuth.signInWithEmailAndPassword(auth, email, password);
 }

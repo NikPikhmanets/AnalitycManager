@@ -15,6 +15,15 @@ test("a login that is not an email address gets the same credentials message", (
   }
 });
 
+test("login format errors show their own explanation", () => {
+  const error = Object.assign(new Error("Введіть логін."), { code: "auth/invalid-login" });
+  assert.equal(getAuthErrorMessage(error), "Введіть логін.");
+});
+
+test("asks for a password when it is missing", () => {
+  assert.equal(getAuthErrorMessage({ code: "auth/missing-password" }), "Введіть пароль.");
+});
+
 test("maps Firebase connectivity errors", () => {
   assert.match(getAuthErrorMessage({ code: "auth/network-request-failed" }), /інтернет/);
 });

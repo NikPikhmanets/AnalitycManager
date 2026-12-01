@@ -28,6 +28,7 @@ AnalitycManager/
 │   ├── firestore-rules.test.mjs
 │   ├── firebase-config.test.mjs
 │   ├── identifier-ids.test.mjs
+│   ├── login.test.mjs
 │   ├── search.test.mjs
 │   └── validation.test.mjs
 └── web/
@@ -42,6 +43,7 @@ AnalitycManager/
         ├── firebase-api-key.mjs   (git-ignored, created locally)
         ├── firebase-config.mjs
         ├── firebase.js
+        ├── login.mjs
         ├── search.mjs
         ├── ui.js
         └── validation.mjs
@@ -64,7 +66,66 @@ Groups, aliases, and global identifiers cannot be deleted. A user can remove an 
 
 The Firebase web app configuration is in `web/js/firebase-config.mjs`, except the Web API key. The key is kept in `web/js/firebase-api-key.mjs`, which is listed in `.gitignore` and must not be committed. To set it up, copy `web/js/firebase-api-key.example.mjs` to `web/js/firebase-api-key.mjs` and set `API_KEY` to the Web API key from Firebase Console → Project settings → General → Your apps. If the file is missing or `API_KEY` is empty, the app shows "Не знайдено ключ API_KEY"; if the key does not match the Firebase Web API key format (`AIza` followed by 35 characters), it shows an invalid-format error naming the file. In either case, and when other configuration values are placeholders, the app keeps both login and application views hidden. The Web API key is visible to every browser that loads the app, so access is protected by Firestore Security Rules and by restricting the key (HTTP referrers and allowed APIs) in Google Cloud Console, not by hiding it. Firestore reads and writes also stop with a configuration error before any Firestore operation. The web app configuration is not a service account credential. Never add Firebase Admin credentials or private keys to this client application.
 
-Create authorized user accounts in Firebase Authentication; public registration is not provided. `firebase.json` points Firebase CLI to `firestore.rules`. The rules require authentication, validate fields and timestamps for groups, aliases, identifiers, links, and audit events, and check alias/group and link/record references. Audit events can be read and created by authenticated users when the actor matches the authenticated UID; updates and deletes are denied. Deletes are denied for groups, aliases, and identifiers; authenticated users can delete relationship documents only. Rules deployment and real-project behavior have not been verified.
+Users sign in with a login and password; see «Користувачі та вхід» below for how accounts are created. Public registration is not provided. `firebase.json` points Firebase CLI to `firestore.rules`. The rules require authentication, validate fields and timestamps for groups, aliases, identifiers, links, and audit events, and check alias/group and link/record references. Audit events can be read and created by authenticated users when the actor matches the authenticated UID; updates and deletes are denied. Deletes are denied for groups, aliases, and identifiers; authenticated users can delete relationship documents only. Rules deployment and real-project behavior have not been verified.
+
+## Користувачі та вхід
+
+Застосунок використовує Firebase Authentication з методом **Email/Password**, але користувач вводить лише **логін** і пароль. Клієнт (`web/js/login.mjs`) перетворює логін на службову адресу `логін@analitycmanager.local`: логін `moderator01` відповідає адресі `moderator01@analitycmanager.local`. Окремої системи авторизації немає, Firestore і правила безпеки не змінювалися.
+
+### Правила логіна
+
+- Дозволені символи: латинські літери, цифри, крапка `.`, дефіс `-`, підкреслення `_`; довжина до 64 символів.
+- Логін не може починатися чи закінчуватися крапкою або містити дві крапки поспіль.
+- Регістр не враховується: `Moderator01` і `moderator01` — той самий логін; у Firebase адреса завжди створюється малими літерами.
+- Унікальність гарантує Firebase: два облікові записи з однаковою адресою створити неможливо.
+- Логін задається один раз під час створення облікового запису й надалі не змінюється. Застосунок не має функції зміни логіна чи email.
+- Повну адресу (з `@`) у формі входу ввести не можна — з'явиться підказка ввести лише логін.
+
+### Створення нового користувача (Firebase Console)
+
+1. Відкрийте Firebase Console → проєкт `analitycmanager` → **Authentication** → **Users** → **Add user**.
+2. У полі **Email** введіть службову адресу малими літерами: `логін@analitycmanager.local`, наприклад `moderator01@analitycmanager.local`. Перевірте логін за правилами вище.
+3. Задайте пароль (щонайменше 6 символів) і натисніть **Add user**.
+4. Передайте користувачу **лише логін** (`moderator01`) і пароль.
+
+Під час створення першого такого користувача переконайтеся, що Console прийняла адресу з доменом `.local`; якщо ні — повідомте розробника, щоб змінити домен у `LOGIN_DOMAIN`.
+
+### Службова адреса не використовується для листів
+
+- Застосунок не надсилає листів: у коді немає скидання пароля, підтвердження email, реєстрації чи входу за посиланням.
+- Домен `analitycmanager.local` не має поштової скриньки, тому **не використовуйте в Console дію «Reset password»** для таких користувачів — лист нікуди не дійде.
+- Зміну пароля виконує адміністратор через Admin SDK (див. нижче); UID при цьому не змінюється. Не видаляйте й не створюйте користувача заново для зміни пароля — це змінить UID.
+
+### Перехід наявних користувачів
+
+Користувачі, створені раніше зі справжнім email (наприклад, `analityc@gmail.com`), **не зможуть увійти**, доки адміністратор не змінить їхню адресу на службову. Застосунок цього автоматично не робить. Firebase Console не дозволяє редагувати email, тому зміну виконують разовим скриптом Admin SDK, який адміністратор запускає локально. UID, пароль і всі пов'язані дані (події `auditEvents`, де зберігається `actorUid`) залишаються без змін; у старих подіях історії залишиться попередня адреса.
+
+1. Firebase Console → **Project settings** → **Service accounts** → **Generate new private key**. Збережіть файл **поза репозиторієм** і ніколи його не комітьте та не додавайте до вебзастосунку.
+2. В окремій тимчасовій теці: `npm install firebase-admin` і створіть `migrate-user.mjs`:
+
+```js
+import { readFileSync } from "node:fs";
+import { cert, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+
+const [, , keyPath, currentEmail, login] = process.argv;
+const normalized = String(login ?? "").trim().toLowerCase();
+if (!/^[a-z0-9._-]{1,64}$/.test(normalized) || /^\.|\.$|\.\./.test(normalized)) {
+  throw new Error("Неприпустимий логін");
+}
+initializeApp({ credential: cert(JSON.parse(readFileSync(keyPath, "utf8"))) });
+const auth = getAuth();
+const user = await auth.getUserByEmail(currentEmail);
+const email = `${normalized}@analitycmanager.local`;
+await auth.updateUser(user.uid, { email, emailVerified: false });
+console.log(`${currentEmail} → ${email} (UID ${user.uid} не змінено)`);
+```
+
+3. Для кожного користувача: `node migrate-user.mjs шлях/до/ключа.json analityc@gmail.com analityc`.
+4. Повідомте користувачу його логін; пароль залишається тим самим.
+5. Після міграції видаліть ключ або відкличте його в Google Cloud Console (IAM → Service accounts → Keys).
+
+Зміна пароля тим самим способом: `await auth.updateUser(uid, { password: "новий-пароль" })`.
 
 ## Історія змін і мова інтерфейсу
 

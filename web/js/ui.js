@@ -1,3 +1,5 @@
+import { displayLogin } from "./login.mjs";
+
 const loadingView = document.querySelector("#loading-view");
 const loginView = document.querySelector("#login-view");
 const appView = document.querySelector("#app-view");
@@ -14,10 +16,10 @@ export function showLogin() { showOnly(loginView); }
 
 export function showApplication(user) {
   showOnly(appView);
-  const email = user.email ?? "Користувач";
-  document.querySelector("#sidebar-user-label").textContent = email;
-  document.querySelector("#topbar-user-label").textContent = email;
-  const initials = email.split("@")[0].split(/[._-]/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "АМ";
+  const name = displayLogin(user.email) || "Користувач";
+  document.querySelector("#sidebar-user-label").textContent = name;
+  document.querySelector("#topbar-user-label").textContent = name;
+  const initials = name.split("@")[0].split(/[._-]/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "АМ";
   document.querySelector("#sidebar-avatar").textContent = initials;
 }
 

@@ -1,5 +1,6 @@
 import { logOut, observeAuth, signIn } from "./auth.js";
 import { getAuthErrorMessage } from "./auth-errors.mjs";
+import { displayLogin } from "./login.mjs";
 import { firebaseConfig, getFirebaseConfigurationState } from "./firebase-config.mjs";
 import { buildAliasViewResults, buildIdentifierViewResults } from "./search.mjs";
 import {
@@ -119,7 +120,7 @@ loginForm.addEventListener("submit", async (event) => {
   loginButton.textContent = "Входимо…";
   const formData = new FormData(loginForm);
   try {
-    await signIn(String(formData.get("email") ?? "").trim(), String(formData.get("password") ?? ""));
+    await signIn(String(formData.get("login") ?? ""), String(formData.get("password") ?? ""));
   } catch (error) {
     showLoginError(getAuthErrorMessage(error));
   } finally {
@@ -635,7 +636,7 @@ function renderHistoryEvents() {
     ...event,
     description: describeAuditEvent(event),
     displayTime: formatDateTime(event.occurredAt),
-    displayUser: event.actorEmail || `Користувач ${event.actorUid}`
+    displayUser: displayLogin(event.actorEmail) || `Користувач ${event.actorUid}`
   }));
   renderHistory(events, auditReadError);
 }
