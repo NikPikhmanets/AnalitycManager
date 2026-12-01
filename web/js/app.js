@@ -1,19 +1,16 @@
 import { logOut, observeAuth, signIn } from "./auth.js";
 import { getAuthErrorMessage } from "./auth-errors.mjs";
 import { displayLogin } from "./login.mjs";
-import { getErrorField, getOperationErrorMessage } from "./operation-errors.mjs";
+import { getErrorField, getOperationErrorMessage, getSyncErrorMessage } from "./operation-errors.mjs";
+import { createWorkspaceSync } from "./workspace-sync.mjs";
 import { firebaseConfig, getFirebaseConfigurationState } from "./firebase-config.mjs";
 import { buildAliasViewResults, buildIdentifierViewResults } from "./search.mjs";
 import {
   addIdentifierToAlias,
   createAlias,
   createGroup,
-  loadAliasIdentifierLinks,
-  loadAliases,
-  loadAuditEvents,
-  loadGroups,
-  loadIdentifiers,
   removeIdentifierFromAlias,
+  subscribeToCollection,
   updateAlias,
   updateGroup
 } from "./data.js";
@@ -132,11 +129,15 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 logoutButton.addEventListener("click", async () => {
+  // Unsubscribe before signing out, so listeners are closed and do not fail with permission errors.
+  const uid = syncedUid;
+  stopWorkspaceSync();
   try {
     await logOut();
   } catch (error) {
     console.error("Не вдалося вийти", error);
     showApplicationError("Не вдалося вийти. Перевірте з’єднання та повторіть спробу.");
+    if (uid) startWorkspaceSync(uid);
   }
 });
 
@@ -145,31 +146,99 @@ function showDialogOperationError(dialog, error, action, fields = {}, prefix = "
   setDialogError(dialog, `${prefix}${getOperationErrorMessage(error, action)}`, fields[getErrorField(error)] ?? null);
 }
 
-async function refreshWorkspace() {
-  setWorkspaceStatus("Завантажуємо підрозділи, псевдоніми та ID…");
-  try {
-    [groups, aliases, identifiers, aliasIdentifierLinks] = await Promise.all([
-      loadGroups(), loadAliases(), loadIdentifiers(), loadAliasIdentifierLinks()
-    ]);
+// Live data: after sign-in every collection is followed through onSnapshot (see workspace-sync.mjs).
+// Local operations do not reload data; their writes arrive through the same listeners, so a stale
+// manual reload can never overwrite a newer snapshot.
+const workspaceSync = createWorkspaceSync({
+  subscribe: subscribeToCollection,
+  onChange: applyCollectionUpdate,
+  onError: handleSyncError
+});
+let syncedUid = null;
+let workspaceReady = false;
+let syncErrorMessage = "";
+let renderScheduled = false;
+let resultsRenderPending = false;
+
+function applyCollectionUpdate(name, documents) {
+  if (name === "groups") groups = documents;
+  else if (name === "aliases") aliases = documents;
+  else if (name === "identifiers") identifiers = documents;
+  else if (name === "aliasIdentifierLinks") aliasIdentifierLinks = documents;
+  else if (name === "auditEvents") {
+    auditEvents = [...documents].sort((left, right) => timestampMillis(right.occurredAt) - timestampMillis(left.occurredAt));
     auditReadError = "";
-    try {
-      auditEvents = await loadAuditEvents();
-      auditEvents.sort((left, right) => timestampMillis(right.occurredAt) - timestampMillis(left.occurredAt));
-    } catch (error) {
-      auditEvents = [];
-      auditReadError = "Не вдалося завантажити історію. Перевірте доступ до журналу auditEvents у правилах Firestore.";
-      console.error("Не вдалося завантажити історію змін", error);
-    }
-    renderGroupNavigation();
-    updateResults();
-    renderHistoryEvents();
-    setWorkspaceStatus(auditReadError, auditReadError ? "error" : "");
-    return true;
-  } catch (error) {
-    console.error("Не вдалося завантажити дані", error);
-    setWorkspaceStatus(getOperationErrorMessage(error, "завантажити дані"), "error");
-    return false;
   }
+  scheduleRender();
+}
+
+function handleSyncError(name, error) {
+  console.error(`Не вдалося отримати оновлення колекції ${name}`, error);
+  const message = getSyncErrorMessage(error);
+  if (name === "auditEvents") {
+    auditReadError = `Історію змін не вдалося завантажити. ${message}`;
+    renderHistoryEvents();
+    return;
+  }
+  syncErrorMessage = message;
+  setWorkspaceStatus(message, "error");
+}
+
+// Several collections usually change together (a record and its audit event): render once per frame.
+function scheduleRender() {
+  if (renderScheduled) return;
+  renderScheduled = true;
+  const schedule = window.requestAnimationFrame?.bind(window) ?? ((callback) => setTimeout(callback, 16));
+  schedule(() => {
+    renderScheduled = false;
+    renderWorkspace();
+  });
+}
+
+function renderWorkspace() {
+  if (!workspaceSync.isActive()) return;
+  renderHistoryEvents();
+  if (!workspaceSync.isReady()) return;
+  if (!workspaceReady) {
+    workspaceReady = true;
+    if (!syncErrorMessage) setWorkspaceStatus("");
+  }
+  renderGroupNavigation();
+  // Re-rendering the list would close a row menu the user has open; refresh it when the menu closes.
+  if (resultsList.querySelector(".row-menu[open]")) resultsRenderPending = true;
+  else updateResults();
+}
+
+function startWorkspaceSync(uid) {
+  syncedUid = uid;
+  workspaceReady = false;
+  syncErrorMessage = "";
+  auditReadError = "";
+  setWorkspaceStatus("Завантажуємо підрозділи, псевдоніми та ID…");
+  workspaceSync.start();
+  renderHistoryEvents();
+}
+
+// Unsubscribes every listener and clears the previous user's data from memory and the page.
+function stopWorkspaceSync() {
+  syncedUid = null;
+  workspaceSync.stop();
+  groups = [];
+  aliases = [];
+  identifiers = [];
+  aliasIdentifierLinks = [];
+  auditEvents = [];
+  auditReadError = "";
+  syncErrorMessage = "";
+  selectedResult = null;
+  selectedGroupId = "";
+  workspaceReady = false;
+  resultsRenderPending = false;
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  groupsNav.replaceChildren();
+  resultsList.replaceChildren();
+  historyList.replaceChildren();
+  setWorkspaceStatus("");
 }
 
 function timestampMillis(value) {
@@ -246,6 +315,7 @@ function emptyResultsMessage() {
 }
 
 function updateResults() {
+  resultsRenderPending = false;
   const options = {
     groups,
     aliases,
@@ -377,11 +447,7 @@ async function copyValue(value) {
 async function unlinkIdentifierFromAlias(linkId) {
   try {
     await removeIdentifierFromAlias(linkId);
-    const loaded = await refreshWorkspace();
-    setWorkspaceStatus(
-      loaded ? "ID від’єднано. Спільний запис залишився." : "Зв’язок від’єднано, але список не вдалося оновити.",
-      loaded ? "success" : "error"
-    );
+    setWorkspaceStatus("ID від’єднано. Спільний запис залишився.", "success");
   } catch (error) {
     console.error("Не вдалося від’єднати ID", error);
     setWorkspaceStatus(getOperationErrorMessage(error, "від’єднати ID"), "error");
@@ -404,7 +470,10 @@ resultsList.addEventListener("toggle", (event) => {
   const menu = event.target;
   if (!menu.matches?.(".row-menu")) return;
   menu.classList.remove("open-up");
-  if (!menu.open) return;
+  if (!menu.open) {
+    if (resultsRenderPending && !resultsList.querySelector(".row-menu[open]")) updateResults();
+    return;
+  }
   const popover = menu.querySelector(":scope > .context-menu");
   const menuTop = menu.getBoundingClientRect().top;
   const { bottom, height } = popover.getBoundingClientRect();
@@ -515,9 +584,11 @@ groupForm.addEventListener("submit", async (event) => {
     else createdGroupId = (await createGroup(groupForm.elements.name.value)).id;
     setDialogError(groupDialog, "");
     groupDialog.close();
-    const loaded = await refreshWorkspace();
-    if (loaded && createdGroupId) selectGroup(createdGroupId);
-    setWorkspaceStatus(loaded ? (wasEditing ? "Підрозділ перейменовано." : "Підрозділ створено.") : "Підрозділ збережено, але список не вдалося оновити.", loaded ? "success" : "error");
+    // Select the new group once its snapshot has arrived.
+    if (createdGroupId && await workspaceSync.waitFor(() => groups.some((group) => group.id === createdGroupId))) {
+      selectGroup(createdGroupId);
+    }
+    setWorkspaceStatus(wasEditing ? "Підрозділ перейменовано." : "Підрозділ створено.", "success");
   } catch (error) {
     console.error("Не вдалося зберегти підрозділ", error);
     showDialogOperationError(groupDialog, error, "зберегти підрозділ", { name: groupForm.elements.name });
@@ -553,8 +624,7 @@ aliasForm.addEventListener("submit", async (event) => {
     else await createAlias(name, groupId);
     setDialogError(aliasDialog, "");
     aliasDialog.close();
-    const loaded = await refreshWorkspace();
-    setWorkspaceStatus(loaded ? (wasEditing ? "Псевдонім збережено." : "Псевдонім створено.") : "Псевдонім збережено, але список не вдалося оновити.", loaded ? "success" : "error");
+    setWorkspaceStatus(wasEditing ? "Псевдонім збережено." : "Псевдонім створено.", "success");
   } catch (error) {
     console.error("Не вдалося зберегти псевдонім", error);
     showDialogOperationError(aliasDialog, error, "зберегти псевдонім", { name: aliasForm.elements.name, group: aliasForm.elements.groupId });
@@ -573,8 +643,7 @@ identifierForm.addEventListener("submit", async (event) => {
   try {
     await addIdentifierToAlias(selectedAliasForIdentifier.id, newIdentifierInput.value);
     identifierDialog.close();
-    const loaded = await refreshWorkspace();
-    setWorkspaceStatus(loaded ? "ID пов’язано з псевдонімом." : "ID пов’язано, але список не вдалося оновити.", loaded ? "success" : "error");
+    setWorkspaceStatus("ID пов’язано з псевдонімом.", "success");
   } catch (error) {
     console.error("Не вдалося додати ID", error);
     if (error?.code === "data/duplicate-link") {
@@ -603,14 +672,13 @@ associationForm.addEventListener("submit", async (event) => {
     }
     await addIdentifierToAlias(aliasId, selectedIdentifierForAlias.value);
     associationDialog.close();
-    const loaded = await refreshWorkspace();
-    setWorkspaceStatus(loaded ? "Псевдонім пов’язано з ID." : "Зв’язок збережено, але список не вдалося оновити.", loaded ? "success" : "error");
+    setWorkspaceStatus("Псевдонім пов’язано з ID.", "success");
   } catch (error) {
     console.error("Не вдалося пов’язати псевдонім з ID", error);
     if (createdAliasId) {
       // The alias was saved but the link was not: keep the dialog open with that alias selected,
       // so "Додати" retries only the link instead of creating the alias again.
-      await refreshWorkspace();
+      await workspaceSync.waitFor(() => aliases.some((alias) => alias.id === createdAliasId));
       populateAssociationAliasOptions(selectedIdentifierForAlias.id, createdAliasId);
       updateAssociationDialogFields();
     }
@@ -635,6 +703,10 @@ for (const dialog of document.querySelectorAll("dialog")) {
 }
 
 function renderHistoryEvents() {
+  if (!auditReadError && workspaceSync.isActive() && !workspaceSync.hasReceived("auditEvents")) {
+    renderHistory([], "Завантажуємо історію змін…");
+    return;
+  }
   const events = auditEvents.map((event) => ({
     ...event,
     description: describeAuditEvent(event),
@@ -726,8 +798,10 @@ if (!firebaseConfigured) {
   observeAuth((user) => {
     if (user) {
       showApplication(user);
-      void refreshWorkspace();
+      // One set of listeners per signed-in user; start() itself also closes any previous set.
+      if (syncedUid !== user.uid || !workspaceSync.isActive()) startWorkspaceSync(user.uid);
     } else {
+      stopWorkspaceSync();
       showLogin();
     }
   }, (error) => {

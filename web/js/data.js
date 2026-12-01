@@ -68,6 +68,19 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
     return snapshot.docs.map((document) => ({ id: document.id, ...document.data() }));
   }
 
+  // Live updates of a collection. onNext receives the full list of documents on every change
+  // (server timestamps are estimated until confirmed). Returns the onSnapshot unsubscribe function.
+  async function subscribeToCollection(collectionName, onNext, onError) {
+    const { firestore, db } = await dependencies();
+    return firestore.onSnapshot(
+      firestore.collection(db, collectionName),
+      (snapshot) => onNext(snapshot.docs.map((document) => ({
+        id: document.id, ...document.data({ serverTimestamps: "estimate" })
+      }))),
+      onError
+    );
+  }
+
   // Reads used by the operations below go through this instance, not the module-level exports.
   const loadGroups = () => loadCollection("groups");
   const loadAliases = () => loadCollection("aliases");
@@ -285,6 +298,7 @@ export function createDataAccess(isConfigured, loadFirestore, loadFirebase = () 
     loadIdentifiers: () => loadCollection("identifiers"),
     loadAliasIdentifierLinks: () => loadCollection("aliasIdentifierLinks"),
     loadAuditEvents: () => loadCollection("auditEvents"),
+    subscribeToCollection,
     createGroup,
     updateGroup,
     createAlias,
@@ -302,6 +316,7 @@ export const {
   loadIdentifiers,
   loadAliasIdentifierLinks,
   loadAuditEvents,
+  subscribeToCollection,
   createGroup,
   updateGroup,
   createAlias,

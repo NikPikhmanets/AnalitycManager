@@ -33,3 +33,22 @@ export function getErrorField(error) {
       return null;
   }
 }
+
+// Messages for a failed live subscription (onSnapshot). Firestore stops a listener after an error,
+// so the data shown is the last state received.
+export function getSyncErrorMessage(error) {
+  switch (error?.code) {
+    case "permission-denied":
+      return "Немає доступу до даних. Перевірте обліковий запис і правила Firestore.";
+    case "unauthenticated":
+      return "Сеанс завершився. Увійдіть знову, щоб отримувати оновлення.";
+    case "unavailable":
+    case "network-request-failed":
+    case "deadline-exceeded":
+      return "Втрачено з’єднання з Firestore. Показано останні отримані дані — перезавантажте сторінку, коли з’єднання відновиться.";
+    case "firebase/not-configured":
+      return error.message;
+    default:
+      return "Не вдалося отримати оновлення даних. Показано останні отримані дані — перезавантажте сторінку.";
+  }
+}

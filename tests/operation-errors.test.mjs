@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getErrorField, getOperationErrorMessage } from "../web/js/operation-errors.mjs";
+import { getErrorField, getOperationErrorMessage, getSyncErrorMessage } from "../web/js/operation-errors.mjs";
 import { validateName, assertUniqueGroupName, assertUniqueAliasName } from "../web/js/validation.mjs";
 import { FIREBASE_CONFIGURATION_ERROR, assertFirebaseConfigured } from "../web/js/firebase-config.mjs";
 
@@ -50,4 +50,15 @@ test("errors point to the dialog field they refer to", () => {
   assert.equal(getErrorField({ code: "data/duplicate-link" }), "identifier");
   assert.equal(getErrorField({ code: "permission-denied" }), null);
   assert.equal(getErrorField(undefined), null);
+});
+
+test("live update (onSnapshot) errors get understandable messages", () => {
+  assert.match(getSyncErrorMessage({ code: "permission-denied" }), /Немає доступу до даних/);
+  assert.match(getSyncErrorMessage({ code: "unauthenticated" }), /Увійдіть знову/);
+  for (const code of ["unavailable", "network-request-failed", "deadline-exceeded"]) {
+    assert.match(getSyncErrorMessage({ code }), /Втрачено з’єднання.*останні отримані дані/, code);
+  }
+  assert.match(getSyncErrorMessage(new Error("x")), /Не вдалося отримати оновлення даних/);
+  const config = caught(() => assertFirebaseConfigured(false));
+  assert.equal(getSyncErrorMessage(config), FIREBASE_CONFIGURATION_ERROR);
 });
