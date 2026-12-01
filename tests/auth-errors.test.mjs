@@ -5,8 +5,14 @@ import { getAuthErrorMessage } from "../web/js/auth-errors.mjs";
 test("maps invalid credentials to a user-safe message", () => {
   assert.equal(
     getAuthErrorMessage({ code: "auth/invalid-credential" }),
-    "Неправильна електронна пошта або пароль."
+    "Неправильний логін або пароль."
   );
+});
+
+test("a login that is not an email address gets the same credentials message", () => {
+  for (const code of ["auth/invalid-email", "auth/user-not-found", "auth/wrong-password"]) {
+    assert.equal(getAuthErrorMessage({ code }), "Неправильний логін або пароль.");
+  }
 });
 
 test("maps Firebase connectivity errors", () => {

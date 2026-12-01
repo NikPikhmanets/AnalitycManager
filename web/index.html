@@ -17,12 +17,17 @@
 
     <section id="login-view" class="panel standalone-panel" hidden>
       <h1>AnalitycManager</h1>
-      <p class="intro">Увійдіть до облікового запису модератора.</p>
+      <p class="intro">Увійдіть до облікового запису.</p>
       <form id="login-form">
-        <label for="email">Електронна пошта</label>
-        <input id="email" name="email" type="email" autocomplete="username" required>
+        <label for="email">Логін</label>
+        <input id="email" name="email" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
         <label for="password">Пароль</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <div class="password-field">
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button id="password-toggle" class="icon-button password-toggle" type="button" aria-label="Показати пароль" title="Показати пароль" aria-controls="password" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
         <button type="submit">Увійти</button>
       </form>
       <p id="login-error" class="message error" role="alert" hidden></p>

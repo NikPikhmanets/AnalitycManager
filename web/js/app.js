@@ -91,6 +91,25 @@ let aliasIdentifierLinks = [];
 let auditEvents = [];
 let auditReadError = "";
 
+const passwordInput = document.querySelector("#password");
+const passwordToggle = document.querySelector("#password-toggle");
+const EYE_ICON = '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+const EYE_OFF_ICON = '<path d="M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.9 9.9 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>';
+
+function setPasswordVisible(visible) {
+  passwordInput.type = visible ? "text" : "password";
+  const label = visible ? "Приховати пароль" : "Показати пароль";
+  passwordToggle.setAttribute("aria-label", label);
+  passwordToggle.setAttribute("aria-pressed", String(visible));
+  passwordToggle.title = label;
+  passwordToggle.querySelector("svg").innerHTML = visible ? EYE_OFF_ICON : EYE_ICON;
+}
+
+passwordToggle.addEventListener("click", () => {
+  setPasswordVisible(passwordInput.type === "password");
+  passwordInput.focus();
+});
+
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (signInInProgress || !firebaseConfigured) return;
