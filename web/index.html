@@ -123,20 +123,22 @@
 
     <dialog id="group-dialog" class="form-dialog" aria-labelledby="group-dialog-title">
       <div class="dialog-heading"><h2 id="group-dialog-title">Новий підрозділ</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Закрити">×</button></div>
-      <form id="group-form" class="dialog-form">
+      <form id="group-form" class="dialog-form" novalidate>
         <label for="group-name">Назва підрозділу</label>
-        <input id="group-name" name="name" type="text" autocomplete="off" required>
+        <input id="group-name" name="name" type="text" autocomplete="off" required aria-describedby="group-error">
+        <p id="group-error" class="message error dialog-error" role="alert" hidden></p>
         <div class="dialog-actions"><button id="group-submit" type="submit">Створити</button><button id="group-cancel" class="secondary" type="button" data-close-dialog>Скасувати</button></div>
       </form>
     </dialog>
 
     <dialog id="alias-dialog" class="form-dialog" aria-labelledby="alias-dialog-title">
       <div class="dialog-heading"><h2 id="alias-dialog-title">Новий псевдонім</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Закрити">×</button></div>
-      <form id="alias-form" class="dialog-form">
+      <form id="alias-form" class="dialog-form" novalidate>
         <label for="alias-name">Назва псевдоніма</label>
-        <input id="alias-name" name="name" type="text" autocomplete="off" required>
+        <input id="alias-name" name="name" type="text" autocomplete="off" required aria-describedby="alias-error">
         <label for="alias-group">Підрозділ</label>
-        <select id="alias-group" name="groupId" required></select>
+        <select id="alias-group" name="groupId" required aria-describedby="alias-error"></select>
+        <p id="alias-error" class="message error dialog-error" role="alert" hidden></p>
         <div class="dialog-actions"><button id="alias-submit" type="submit">Створити</button><button id="alias-cancel" class="secondary" type="button" data-close-dialog>Скасувати</button></div>
       </form>
     </dialog>
@@ -152,13 +154,14 @@
 
     <dialog id="association-dialog" class="form-dialog" aria-labelledby="association-dialog-title">
       <div class="dialog-heading"><h2 id="association-dialog-title">Додати псевдонім</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Закрити">×</button></div>
-      <form id="association-form" class="dialog-form">
+      <form id="association-form" class="dialog-form" novalidate>
         <label for="alias-choice">Псевдонім</label>
         <select id="alias-choice" name="aliasChoice" required></select>
         <div id="new-alias-fields" class="new-alias-fields" hidden>
-          <label for="new-alias-name">Назва псевдоніма</label><input id="new-alias-name" name="newAliasName" type="text" autocomplete="off">
-          <label for="association-group">Підрозділ</label><select id="association-group" name="groupId"></select>
+          <label for="new-alias-name">Назва псевдоніма</label><input id="new-alias-name" name="newAliasName" type="text" autocomplete="off" aria-describedby="association-error">
+          <label for="association-group">Підрозділ</label><select id="association-group" name="groupId" aria-describedby="association-error"></select>
         </div>
+        <p id="association-error" class="message error dialog-error" role="alert" hidden></p>
         <div class="dialog-actions"><button id="association-submit" type="submit">Додати</button><button class="secondary" type="button" data-close-dialog>Скасувати</button></div>
       </form>
     </dialog>

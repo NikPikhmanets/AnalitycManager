@@ -1,7 +1,7 @@
 {
   "type": "module",
   "scripts": {
-    "test": "node --test tests/auth-errors.test.mjs tests/audit.test.mjs tests/data-config.test.mjs tests/firebase-config.test.mjs tests/identifier-ids.test.mjs tests/login.test.mjs tests/search.test.mjs tests/validation.test.mjs",
+    "test": "node --test tests/auth-errors.test.mjs tests/audit.test.mjs tests/data-config.test.mjs tests/firebase-config.test.mjs tests/identifier-ids.test.mjs tests/login.test.mjs tests/operation-errors.test.mjs tests/search.test.mjs tests/validation.test.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-analitycmanager \"node --test tests/firestore-rules.test.mjs\"",
     "test:all": "npm test && npm run test:rules"
   },

@@ -1,6 +1,7 @@
 import { logOut, observeAuth, signIn } from "./auth.js";
 import { getAuthErrorMessage } from "./auth-errors.mjs";
 import { displayLogin } from "./login.mjs";
+import { getErrorField, getOperationErrorMessage } from "./operation-errors.mjs";
 import { firebaseConfig, getFirebaseConfigurationState } from "./firebase-config.mjs";
 import { buildAliasViewResults, buildIdentifierViewResults } from "./search.mjs";
 import {
@@ -27,6 +28,7 @@ import {
   showConfigurationError,
   showLogin,
   showLoginError,
+  setDialogError,
   showLoading,
   showToast
 } from "./ui.js";
@@ -48,7 +50,6 @@ const identifierForm = document.querySelector("#identifier-form");
 const identifierDialog = document.querySelector("#identifier-dialog");
 const identifierDialogTitle = document.querySelector("#identifier-dialog-title");
 const newIdentifierInput = document.querySelector("#new-identifier");
-const identifierError = document.querySelector("#identifier-error");
 const identifierSubmit = document.querySelector("#identifier-submit");
 const associationForm = document.querySelector("#association-form");
 const associationDialog = document.querySelector("#association-dialog");
@@ -139,15 +140,9 @@ logoutButton.addEventListener("click", async () => {
   }
 });
 
-function getOperationErrorMessage(error, action) {
-  if (error?.code?.startsWith("data/")) return error.message;
-  if (error?.code === "permission-denied") {
-    return "Доступ заборонено. Перевірте обліковий запис і правила Firestore.";
-  }
-  if (error?.code === "unavailable" || error?.code === "network-request-failed") {
-    return "Не вдалося з’єднатися з Firestore. Перевірте інтернет і повторіть спробу.";
-  }
-  return `Не вдалося виконати дію «${action}». Перевірте з’єднання та повторіть спробу.`;
+// Shows a failed dialog operation inside that dialog; the dialog and entered values stay as they are.
+function showDialogOperationError(dialog, error, action, fields = {}, prefix = "") {
+  setDialogError(dialog, `${prefix}${getOperationErrorMessage(error, action)}`, fields[getErrorField(error)] ?? null);
 }
 
 async function refreshWorkspace() {
@@ -425,6 +420,7 @@ function openGroupDialog(group = null) {
   groupDialogTitle.textContent = group ? "Перейменувати підрозділ" : "Новий підрозділ";
   groupForm.elements.name.value = group?.name ?? "";
   groupSubmit.textContent = group ? "Зберегти" : "Створити";
+  setDialogError(groupDialog, "");
   if (!groupDialog.open) groupDialog.showModal();
   groupForm.elements.name.focus();
 }
@@ -450,6 +446,7 @@ function openAliasDialog(alias = null, focusGroup = false) {
   aliasForm.elements.name.value = alias?.name ?? "";
   populateGroupSelect(aliasForm.elements.groupId, alias?.groupId ?? selectedGroupId);
   aliasSubmit.textContent = alias ? "Зберегти" : "Створити";
+  setDialogError(aliasDialog, "");
   if (!aliasDialog.open) aliasDialog.showModal();
   (focusGroup ? aliasForm.elements.groupId : aliasForm.elements.name).focus();
 }
@@ -460,26 +457,26 @@ function openIdentifierDialog(aliasId) {
   selectedAliasForIdentifier = aliases.find((item) => item.id === aliasId) ?? null;
   if (!selectedAliasForIdentifier) return;
   identifierForm.reset();
-  setIdentifierError("");
+  setDialogError(identifierDialog, "");
   identifierDialogTitle.textContent = `Додати ID до ${selectedAliasForIdentifier.name}`;
   if (!identifierDialog.open) identifierDialog.showModal();
   newIdentifierInput.focus();
 }
-
-function setIdentifierError(message) {
-  identifierError.textContent = message;
-  identifierError.hidden = !message;
-  if (message) newIdentifierInput.setAttribute("aria-invalid", "true");
-  else newIdentifierInput.removeAttribute("aria-invalid");
-}
-
-newIdentifierInput.addEventListener("input", () => setIdentifierError(""));
 
 function openAssociationDialog(identifierId) {
   selectedIdentifierForAlias = identifiers.find((item) => item.id === identifierId) ?? null;
   if (!selectedIdentifierForAlias) return;
   associationForm.reset();
   associationDialogTitle.textContent = `Додати псевдонім до ID ${selectedIdentifierForAlias.value}`;
+  populateAssociationAliasOptions(identifierId);
+  populateGroupSelect(associationGroup, selectedGroupId);
+  updateAssociationDialogFields();
+  setDialogError(associationDialog, "");
+  if (!associationDialog.open) associationDialog.showModal();
+  (aliasChoice.value === "__new__" ? newAliasName : aliasChoice).focus();
+}
+
+function populateAssociationAliasOptions(identifierId, selectedAliasId = null) {
   aliasChoice.replaceChildren();
   const alreadyLinked = new Set(aliasIdentifierLinks.filter((link) => link.identifierId === identifierId).map((link) => link.aliasId));
   for (const alias of [...aliases].filter((item) => !alreadyLinked.has(item.id)).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -493,11 +490,8 @@ function openAssociationDialog(identifierId) {
   createOption.value = "__new__";
   createOption.textContent = "Створити псевдонім…";
   aliasChoice.append(createOption);
-  if (aliasChoice.options.length === 1) aliasChoice.value = "__new__";
-  populateGroupSelect(associationGroup, selectedGroupId);
-  updateAssociationDialogFields();
-  if (!associationDialog.open) associationDialog.showModal();
-  (aliasChoice.value === "__new__" ? newAliasName : aliasChoice).focus();
+  if (selectedAliasId && [...aliasChoice.options].some((option) => option.value === selectedAliasId)) aliasChoice.value = selectedAliasId;
+  else if (aliasChoice.options.length === 1) aliasChoice.value = "__new__";
 }
 
 aliasChoice.addEventListener("change", updateAssociationDialogFields);
@@ -519,13 +513,14 @@ groupForm.addEventListener("submit", async (event) => {
     let createdGroupId = null;
     if (wasEditing) await updateGroup(editingGroupId, groupForm.elements.name.value);
     else createdGroupId = (await createGroup(groupForm.elements.name.value)).id;
+    setDialogError(groupDialog, "");
     groupDialog.close();
     const loaded = await refreshWorkspace();
     if (loaded && createdGroupId) selectGroup(createdGroupId);
     setWorkspaceStatus(loaded ? (wasEditing ? "Підрозділ перейменовано." : "Підрозділ створено.") : "Підрозділ збережено, але список не вдалося оновити.", loaded ? "success" : "error");
   } catch (error) {
     console.error("Не вдалося зберегти підрозділ", error);
-    setWorkspaceStatus(getOperationErrorMessage(error, "зберегти підрозділ"), "error");
+    showDialogOperationError(groupDialog, error, "зберегти підрозділ", { name: groupForm.elements.name });
   } finally {
     submittingGroup = false;
     groupSubmit.disabled = false;
@@ -556,12 +551,13 @@ aliasForm.addEventListener("submit", async (event) => {
   try {
     if (wasEditing) await updateAlias(editingAliasId, name, groupId);
     else await createAlias(name, groupId);
+    setDialogError(aliasDialog, "");
     aliasDialog.close();
     const loaded = await refreshWorkspace();
     setWorkspaceStatus(loaded ? (wasEditing ? "Псевдонім збережено." : "Псевдонім створено.") : "Псевдонім збережено, але список не вдалося оновити.", loaded ? "success" : "error");
   } catch (error) {
     console.error("Не вдалося зберегти псевдонім", error);
-    setWorkspaceStatus(getOperationErrorMessage(error, "зберегти псевдонім"), "error");
+    showDialogOperationError(aliasDialog, error, "зберегти псевдонім", { name: aliasForm.elements.name, group: aliasForm.elements.groupId });
   } finally {
     submittingAlias = false;
     aliasSubmit.disabled = false;
@@ -573,7 +569,7 @@ identifierForm.addEventListener("submit", async (event) => {
   if (submittingIdentifier || !selectedAliasForIdentifier) return;
   submittingIdentifier = true;
   identifierSubmit.disabled = true;
-  setIdentifierError("");
+  setDialogError(identifierDialog, "");
   try {
     await addIdentifierToAlias(selectedAliasForIdentifier.id, newIdentifierInput.value);
     identifierDialog.close();
@@ -581,10 +577,11 @@ identifierForm.addEventListener("submit", async (event) => {
     setWorkspaceStatus(loaded ? "ID пов’язано з псевдонімом." : "ID пов’язано, але список не вдалося оновити.", loaded ? "success" : "error");
   } catch (error) {
     console.error("Не вдалося додати ID", error);
-    setIdentifierError(error?.code === "data/duplicate-link"
-      ? "Цей ID уже додано до цього псевдоніма."
-      : getOperationErrorMessage(error, "додати ID"));
-    newIdentifierInput.focus();
+    if (error?.code === "data/duplicate-link") {
+      setDialogError(identifierDialog, "Цей ID уже додано до цього псевдоніма.", newIdentifierInput);
+    } else {
+      showDialogOperationError(identifierDialog, error, "додати ID", { identifier: newIdentifierInput });
+    }
   } finally {
     submittingIdentifier = false;
     identifierSubmit.disabled = false;
@@ -596,13 +593,13 @@ associationForm.addEventListener("submit", async (event) => {
   if (submittingAssociation || !selectedIdentifierForAlias) return;
   submittingAssociation = true;
   associationSubmit.disabled = true;
-  let createdAlias = false;
+  let createdAliasId = null;
+  setDialogError(associationDialog, "");
   try {
     let aliasId = aliasChoice.value;
     if (aliasId === "__new__") {
-      const created = await createAlias(newAliasName.value, associationGroup.value);
-      aliasId = created.id;
-      createdAlias = true;
+      aliasId = (await createAlias(newAliasName.value, associationGroup.value)).id;
+      createdAliasId = aliasId;
     }
     await addIdentifierToAlias(aliasId, selectedIdentifierForAlias.value);
     associationDialog.close();
@@ -610,18 +607,24 @@ associationForm.addEventListener("submit", async (event) => {
     setWorkspaceStatus(loaded ? "Псевдонім пов’язано з ID." : "Зв’язок збережено, але список не вдалося оновити.", loaded ? "success" : "error");
   } catch (error) {
     console.error("Не вдалося пов’язати псевдонім з ID", error);
-    const message = getOperationErrorMessage(error, "додати псевдонім");
-    setWorkspaceStatus(createdAlias ? `Псевдонім створено, але ID не вдалося додати до нього. ${message}` : message, "error");
-    if (createdAlias) {
-      associationDialog.close();
+    if (createdAliasId) {
+      // The alias was saved but the link was not: keep the dialog open with that alias selected,
+      // so "Додати" retries only the link instead of creating the alias again.
       await refreshWorkspace();
+      populateAssociationAliasOptions(selectedIdentifierForAlias.id, createdAliasId);
+      updateAssociationDialogFields();
     }
+    showDialogOperationError(associationDialog, error, "додати псевдонім", { name: newAliasName, group: associationGroup },
+      createdAliasId ? "Псевдонім створено, але ID не вдалося додати до нього. " : "");
   } finally {
     submittingAssociation = false;
     associationSubmit.disabled = false;
   }
 });
 
+for (const dialog of [groupDialog, aliasDialog, identifierDialog, associationDialog]) {
+  dialog.addEventListener("input", () => setDialogError(dialog, ""));
+}
 for (const closeButton of document.querySelectorAll("[data-close-dialog]")) {
   closeButton.addEventListener("click", () => closeButton.closest("dialog").close());
 }

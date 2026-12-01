@@ -405,3 +405,16 @@ export function renderHistory(events, errorMessage = "") {
     list.append(item);
   }
 }
+
+// Shows an operation or validation error inside an open dialog (the page status sits behind the modal).
+// An empty message clears it. `field`, when given, is marked invalid and focused.
+export function setDialogError(dialog, message, field = null) {
+  const area = dialog.querySelector(".dialog-error");
+  area.textContent = message;
+  area.hidden = !message;
+  for (const control of dialog.querySelectorAll("[aria-invalid]")) control.removeAttribute("aria-invalid");
+  if (message && field) {
+    field.setAttribute("aria-invalid", "true");
+    field.focus();
+  }
+}
